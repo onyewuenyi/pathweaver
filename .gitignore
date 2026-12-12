@@ -3,3 +3,4 @@ dist
 vendor
 public/tree
 .DS_Store
+.vercel

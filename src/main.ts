@@ -1,0 +1,141 @@
+import '@fontsource-variable/cinzel';
+import '@fontsource-variable/inter';
+import './styles.css';
+import gsap from 'gsap';
+import { Codex } from './data/glossary';
+import { loadModel } from './data/model';
+import { TreeView } from './gfx/treeView';
+import { Build, type Attr } from './state/build';
+import type { Ctx } from './ui/context';
+import { Hud } from './ui/hud';
+import { Inspector } from './ui/inspector';
+import { Labels } from './ui/labels';
+import { Minimap } from './ui/minimap';
+import { ClassPicker } from './ui/picker';
+import { loadSkillSheet } from './ui/sprites';
+import { Summary } from './ui/summary';
+import { Tooltip } from './ui/tooltip';
+
+const STORE_KEY = 'pathweaver:build';
+
+async function boot() {
+  const canvas = document.getElementById('stage') as HTMLCanvasElement;
+  const root = document.getElementById('ui')!;
+  const loader = document.getElementById('loader');
+
+  const [model, codex] = await Promise.all([loadModel(), Codex.load(), loadSkillSheet()]);
+  const build = new Build(model);
+  const view = await TreeView.create(canvas, model, build);
+
+  let hud: Hud | null = null;
+  let inspector: Inspector | null = null;
+  let picker: ClassPicker | null = null;
+  const ctx: Ctx = {
+    model,
+    build,
+    view,
+    codex,
+    root,
+    toast: (m, a) => hud?.toast(m, a),
+    inspect: (target) => inspector?.open(target),
+    needClass: () => {
+      inspector?.close();
+      picker?.open('class');
+    },
+  };
+
+  const tooltip = new Tooltip(ctx);
+  const pick = (picker = new ClassPicker(ctx));
+  const summary = new Summary(ctx);
+  hud = new Hud(ctx, pick, summary);
+  const minimap = new Minimap(ctx);
+  const labels = new Labels(ctx);
+  const card = (inspector = new Inspector(ctx));
+
+  // ---- scene <-> interface wiring
+  // the pinned card already describes its node, so the hover tooltip stays out of its way
+  view.onHover = (info) => tooltip.show(pick.isOpen || info?.node === view.pinned ? null : info);
+  view.onInspect = (node) => {
+    if (pick.isOpen) return;
+    if (node) card.open({ type: 'node', node });
+    else card.close();
+  };
+  card.onAnchor = (node) => view.setPinned(node);
+  card.onClearHighlight = () => hud!.search.reapply();
+  view.onNeedClass = () => ctx.needClass();
+  let lastDenied = 0;
+  view.onDenied = (n) => {
+    if (n.kind === 'classStart' || n.kind === 'ascStart' || performance.now() - lastDenied < 1500) return;
+    lastDenied = performance.now();
+    ctx.toast(n.isMultipleChoiceOption ? 'Allocate its parent node first' : "That node can't be reached from your tree");
+  };
+  view.onContext = (n) => {
+    if (!n.isAttribute || !build.allocated.has(n.id)) return;
+    const order: Attr[] = ['str', 'dex', 'int'];
+    const cur = build.attrChoice.get(n.id) ?? build.defaultAttr();
+    build.setAttr(n.id, order[(order.indexOf(cur) + 1) % 3]);
+  };
+  view.onFrame = () => {
+    tooltip.place();
+    card.place();
+    minimap.update();
+    labels.hidden = pick.isOpen;
+    labels.update();
+  };
+
+  pick.onOpen = () => card.close();
+  pick.onPreview = (name) => view.previewTheme(name);
+  pick.onClose = (changed) => {
+    hud!.reveal();
+    if (!build.cls) return;
+    if (changed) {
+      view.focusClass(1.9);
+      hud!.showHint();
+    }
+  };
+
+  // ---- persistence: the URL always describes the build
+  const save = () => {
+    const code = build.encode();
+    history.replaceState(null, '', code ? `#${code}` : location.pathname + location.search);
+    if (code) localStorage.setItem(STORE_KEY, code);
+  };
+  const restored = (location.hash.length > 1 && build.decode(location.hash)) || build.decode(localStorage.getItem(STORE_KEY) ?? '');
+  build.on(save);
+  window.addEventListener('hashchange', () => {
+    if (location.hash.slice(1) !== build.encode()) build.decode(location.hash);
+  });
+
+  // ---- go
+  (window as unknown as Record<string, unknown>).__app = { model, build, view, picker: pick, summary, hud, codex, inspector: card };
+  let last = performance.now();
+  const loop = (t: number) => {
+    view.frame((t - last) / 1000);
+    last = t;
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+
+  loader?.classList.add('done');
+  setTimeout(() => loader?.remove(), 1000);
+  view.intro();
+  if (restored) {
+    gsap.delayedCall(2.1, () => {
+      hud!.reveal();
+      view.focusClass(2);
+    });
+  } else {
+    gsap.delayedCall(1.5, () => pick.open('class'));
+  }
+}
+
+boot().catch((e) => {
+  console.error(e);
+  const loader = document.getElementById('loader');
+  if (!loader) return;
+  const gl = /webgl/i.test(String(e));
+  loader.querySelector('.loader-text')!.textContent = gl
+    ? 'This planner needs WebGL 2 — try a current browser with hardware acceleration on'
+    : 'Could not load the passive tree — check the console';
+  (loader.querySelector('.loader-mark') as HTMLElement).style.animation = 'none';
+});

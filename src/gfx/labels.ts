@@ -19,6 +19,8 @@ const DROP = 5;
 const CELL = 64;
 /** Notables are named once their frame is at least this many CSS pixels across. */
 const NOTABLE_MIN_PX = 13;
+/** A search this broad no longer singles nodes out, so its matches get no special treatment. */
+const MATCH_LIMIT = 500;
 
 const TINT = { base: 0, allocated: 1, path: 2, focus: 3 } as const;
 
@@ -381,6 +383,7 @@ export class LabelLayer {
     const zoom = cam.zoom;
     const onPath = new Set<number>();
     for (const p of focus.path) onPath.add(p.id);
+    const matches = focus.matches && focus.matches.size <= MATCH_LIMIT ? focus.matches : null;
     // further out, names get more room, so the tree is annotated rather than buried
     const gapX = 6 + Math.min(1, Math.max(0, (0.3 - zoom) / 0.3)) * 16;
     const gapY = 1 + Math.min(1, Math.max(0, (0.3 - zoom) / 0.3)) * 5;
@@ -392,7 +395,7 @@ export class LabelLayer {
       const focused = n === focus.pinned || n === focus.hovered;
       const allocated = build.allocated.has(n.id);
       const path = onPath.has(n.id);
-      const match = focus.matches?.has(n.id) ?? false;
+      const match = matches?.has(n.id) ?? false;
       const keystone = n.kind === 'keystone';
       // a notable is only named unprompted once it is big enough to be told from its neighbours
       if (!focused && !allocated && !path && !match && !keystone && n.radius * zoom * 2 < NOTABLE_MIN_PX) continue;

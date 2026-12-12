@@ -25,6 +25,13 @@ async function boot() {
   const [model, codex] = await Promise.all([loadModel(), Codex.load(), loadSkillSheet()]);
   const build = new Build(model);
   const view = await TreeView.create(canvas, model, build);
+  // Optional extra: a WebGPU glow layer. Loaded on its own so browsers without WebGPU never fetch it.
+  if ('gpu' in navigator) {
+    void import('./gfx/aura')
+      .then(({ Aura }) => Aura.create(canvas))
+      .then((aura) => aura && view.setAura(aura))
+      .catch((err) => console.warn('[aura] not loaded', err));
+  }
 
   let hud: Hud | null = null;
   let inspector: Inspector | null = null;
@@ -77,7 +84,7 @@ async function boot() {
     tooltip.place();
     card.place();
     minimap.update();
-    view.labels.hidden = pick.isOpen;
+    view.covered = pick.isOpen;
   };
 
   pick.onOpen = () => card.close();

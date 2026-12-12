@@ -68,6 +68,12 @@ paths, so `dist/` can be hosted from any sub-path.
   Intelligence.
 - **Search.** `/` searches names and stat text, dims everything else and puts a beacon on each
   match. Keywords and granted skills matching by name are offered first.
+- **Names at every zoom.** Notables and keystones are named at a constant text size however far
+  out you are. Where names would collide, the more important one is shown: the pinned or hovered
+  node, then the previewed route, your allocated nodes, search matches, keystones, notables.
+- **Glow layer (WebGPU browsers).** From far out, search and keyword matches glow as clusters,
+  the previewed route becomes a string of lights with a crest running toward its target, and
+  the pinned node gets a halo. Without WebGPU the planner works the same, minus these glows.
 - **Summary.** `S` opens totals for attributes, combined stats by category, and the notables
   and keystones taken.
 - **Undo, redo, reset and share.** The build lives in the URL hash and in `localStorage`, so
@@ -81,7 +87,8 @@ paths, so `dist/` can be hosted from any sub-path.
 | | |
 | --- | --- |
 | Rendering | three.js `WebGLRenderer` with hand-written `ShaderMaterial`s, plus `EffectComposer` bloom |
-| Motion | Shader-side easing for the tree, GSAP for camera flights and UI |
+| Glow layer | [vgpu](https://vgpu.sh) on a second, WebGPU canvas composited additively; optional and loaded on demand |
+| Motion | Shader-side easing for the tree, GSAP for camera flights and UI, [Motion](https://motion.dev) springs bound to the glow layer's uniforms |
 | UI | TypeScript and CSS, no framework |
 | Build | Vite, TypeScript in strict mode |
 | Checks | `playwright-core` driving the installed Chrome |
@@ -102,6 +109,12 @@ re-rendering on every hover. Instead:
 - **HDR light with bloom.** Layers blend premultiplied, so a shader can add light on top of
   coverage. Only values above the bloom threshold glow, which keeps the idle tree calm and
   makes allocated paths stand out.
+- **Names are one texture and one draw call.** Every name is drawn once into a single-channel
+  atlas at start-up; an instanced quad per node samples it, and the outline is grown from the
+  glyphs in the shader. Which names fit is decided on the CPU with a small overlap grid.
+- **WebGPU is an extra, not a requirement.** The glow layer is a separate chunk that is only
+  fetched when `navigator.gpu` exists, draws on its own transparent canvas, and removes itself
+  if the device fails. Nothing in the tree depends on it.
 
 ## Layout
 
@@ -110,9 +123,10 @@ src/
   data/     export types, model.ts: raw JSON to nodes, edges, classes, ascendancies, and
             glossary.ts: keywords, skills, and where each is used on the tree
   state/    build.ts (allocation, pathing, undo, share codes), stats.ts (aggregation)
-  gfx/      one file per render layer, camera.ts, stage.ts (renderer and post),
+  gfx/      one file per render layer (labels.ts draws node names), camera.ts,
+            stage.ts (renderer and post), aura.ts + aura.wgsl (the WebGPU glow layer),
             treeView.ts (ties layers to the build, input, hover and cascades)
-  ui/       HUD, class picker, tooltip, search, summary, minimap, node labels,
+  ui/       HUD, class picker, tooltip, search, summary, minimap,
             inspector.ts (the pinned detail card), markup.ts (keyword and skill links)
   theme.ts  per-class accent and nebula colours
 scripts/
@@ -149,4 +163,6 @@ A flow file default-exports `async (page, shot) => { … }` and gets a Playwrigh
   worked out, and those effects are not counted in the stat totals.
 - Skill pages show the range across gem levels 1 to 20, not the value at your level. A skill
   with no card on poe2db (currently one) falls back to the export's level 1 values.
-- Requires WebGL 2.
+- Requires WebGL 2. WebGPU is optional and only adds the glow layer.
+- `npm audit` reports advisories in a server tool that `vgpu` depends on. It is not imported
+  by the site and none of it reaches the browser bundle.

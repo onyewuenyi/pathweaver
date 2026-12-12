@@ -41,6 +41,19 @@ body {
   overscroll-behavior: none;
 }
 
+/* WebGPU glow layer: sits on the tree, adds light to it, and never takes input */
+.aura {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  display: block;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  mix-blend-mode: plus-lighter;
+}
+
 #stage {
   position: fixed;
   inset: 0;

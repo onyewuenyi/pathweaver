@@ -4,6 +4,7 @@ import { pairKey, type TreeEdge, type TreeModel, type TreeNode } from '../data/m
 import type { Build, BuildEvent } from '../state/build';
 import { themeFor } from '../theme';
 import { loadAtlas } from './atlas';
+import type { Aura } from './aura';
 import { Background } from './background';
 import { Camera } from './camera';
 import { DecalLayer } from './decals';
@@ -45,6 +46,8 @@ export class TreeView {
 
   /** Names under notables and keystones. */
   readonly labels: LabelLayer;
+  /** Optional WebGPU glow layer; absent where WebGPU is. */
+  private aura: Aura | null = null;
 
   private grid = new Map<number, TreeNode[]>();
   private previewNodes: TreeNode[] = [];
@@ -115,6 +118,7 @@ export class TreeView {
     this.sparks.flush();
     this.labels.update(dt, this.camera, this.stage.renderer, { pinned: this.pinned, hovered: this.hovered, path: this.previewNodes, matches: this.search }, (pad) => this.nodesInView(pad));
     this.stage.render();
+    this.aura?.render(this.camera, this.stage.width, this.stage.height, shared.uDpr.value, now());
     this.onFrame();
   }
 
@@ -318,9 +322,47 @@ export class TreeView {
 
   // ------------------------------------------------------------------ search
 
+  /** Attach the glow layer once it has started, and bring it up to date. */
+  setAura(aura: Aura) {
+    this.aura = aura;
+    aura.setHidden(this.labels.hidden);
+    this.syncMatches();
+    this.syncRoute();
+  }
+
+  /** True while something covers the tree: names and glows fade out. */
+  set covered(v: boolean) {
+    this.labels.hidden = v;
+    this.aura?.setHidden(v);
+  }
+
+  private syncMatches() {
+    if (!this.aura) return;
+    const nodes: TreeNode[] = [];
+    if (this.search) {
+      for (const id of this.search) {
+        const n = this.model.nodes.get(id);
+        if (n) nodes.push(n);
+      }
+    }
+    this.aura.setMatches(nodes.length ? nodes : null);
+  }
+
+  private syncRoute() {
+    if (!this.aura) return;
+    const route = this.previewNodes;
+    const refund = route.length > 0 && this.build.allocated.has(route[0].id);
+    const targets: TreeNode[] = [];
+    if (this.pinned) targets.push(this.pinned);
+    const end = !refund && route.length ? route[route.length - 1] : null;
+    if (end && end !== this.pinned) targets.push(end);
+    this.aura.setRoute(route, refund, targets);
+  }
+
   setSearch(matches: Set<number> | null, owner = 'search') {
     this.labels.invalidate();
     this.search = matches;
+    this.syncMatches();
     this.searchOwner = matches ? owner : '';
     this.refresh();
   }
@@ -400,6 +442,11 @@ export class TreeView {
   setHover(n: TreeNode | null, force = false) {
     if (n === this.hovered && !force) return;
     this.labels.invalidate();
+    this.applyHover(n);
+    this.syncRoute();
+  }
+
+  private applyHover(n: TreeNode | null) {
     const { nodes, edges, build, model } = this;
     for (const p of this.previewNodes) {
       nodes.set('path', p, false);

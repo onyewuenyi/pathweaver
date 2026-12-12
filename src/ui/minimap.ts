@@ -74,14 +74,33 @@ export class Minimap {
   update() {
     const { view, build, model } = this.ctx;
     const cam = view.camera;
-    const sig = `${cam.x.toFixed(0)}|${cam.y.toFixed(0)}|${cam.zoom.toFixed(4)}|${cam.width}|${cam.height}`;
+    const sig = `${cam.x.toFixed(0)}|${cam.y.toFixed(0)}|${cam.zoom.toFixed(4)}|${cam.width}|${cam.height}|${view.matchesRev}|${view.pinned?.id ?? ''}`;
     if (sig === this.last && !this.buildDirty) return;
     this.last = sig;
     this.buildDirty = false;
     const g = this.g;
     const k = this.px / SIZE;
     g.clearRect(0, 0, this.px, this.px);
+    // with a search on, the map answers "where are the rest of them?": matches lit, the rest faded
+    const found = view.matches && view.matches.size <= 1500 ? view.matches : null;
+    g.globalAlpha = found ? 0.3 : 1;
     g.drawImage(this.base, 0, 0);
+    g.globalAlpha = 1;
+    if (found) {
+      g.save();
+      g.shadowColor = 'rgba(120,220,255,.9)';
+      g.shadowBlur = 4 * k;
+      g.fillStyle = '#bfefff';
+      for (const id of found) {
+        const n = model.nodes.get(id);
+        if (!n || n.ascendancy) continue;
+        const [x, y] = this.toMap(n.x, n.y);
+        g.beginPath();
+        g.arc(x, y, (n.kind === 'normal' ? 1.2 : 1.9) * k, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+    }
 
     g.save();
     g.shadowColor = 'rgba(255,200,100,.9)';
@@ -96,6 +115,17 @@ export class Minimap {
       g.fill();
     }
     g.restore();
+
+    // the pinned node, so its card can always be traced back to a place on the tree
+    const pin = view.pinned;
+    if (pin && !pin.ascendancy) {
+      const [x, y] = this.toMap(pin.x, pin.y);
+      g.strokeStyle = '#fff';
+      g.lineWidth = 1.3 * k;
+      g.beginPath();
+      g.arc(x, y, 3.6 * k, 0, Math.PI * 2);
+      g.stroke();
+    }
 
     const [x0, y0] = this.toMap(cam.x - cam.width / 2 / cam.zoom, cam.y - cam.height / 2 / cam.zoom);
     const [x1, y1] = this.toMap(cam.x + cam.width / 2 / cam.zoom, cam.y + cam.height / 2 / cam.zoom);

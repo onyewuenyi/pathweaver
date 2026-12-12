@@ -359,8 +359,15 @@ export class TreeView {
     this.aura.setRoute(route, refund, targets);
   }
 
+  /** The nodes a search or a highlight has lit, and a counter that changes whenever they do. */
+  get matches(): ReadonlySet<number> | null {
+    return this.search;
+  }
+  matchesRev = 0;
+
   setSearch(matches: Set<number> | null, owner = 'search') {
     this.labels.invalidate();
+    this.matchesRev++;
     this.search = matches;
     this.syncMatches();
     this.searchOwner = matches ? owner : '';
@@ -420,6 +427,7 @@ export class TreeView {
     const cy1 = Math.floor((w.y + reach) / CELL);
     let best: TreeNode | null = null;
     let bestScore = Infinity;
+    let direct = false;
     for (let cy = cy0; cy <= cy1; cy++) {
       for (let cx = cx0; cx <= cx1; cx++) {
         const cell = this.grid.get(cellKey(cx, cy));
@@ -432,18 +440,37 @@ export class TreeView {
           if (score < bestScore) {
             bestScore = score;
             best = n;
+            direct = d <= n.radius && n.radius * this.camera.zoom >= 5;
           }
         }
       }
     }
-    return best;
+    // A name is a far bigger target than a distant node, and it wins over a speck that only
+    // happens to sit under it. A node you are plainly pointing at still wins over a name.
+    return direct ? best : this.labels.hit(sx, sy) ?? best;
   }
 
   setHover(n: TreeNode | null, force = false) {
     if (n === this.hovered && !force) return;
+    if (n !== this.pointed) this.pointed = null; // anything else taking the hover ends a pointing-out
     this.labels.invalidate();
     this.applyHover(n);
     this.syncRoute();
+  }
+
+  /**
+   * Point a node out from the interface (a row in the card, a search result): light it and preview
+   * its route. Unlike a real hover this never shows the refund warning.
+   */
+  showNode(n: TreeNode | null) {
+    this.pointed = n;
+    this.setHover(n, true);
+  }
+  private pointed: TreeNode | null = null;
+
+  /** True while the interface, not the pointer, is what lit the hovered node. */
+  get pointing() {
+    return !!this.pointed;
   }
 
   private applyHover(n: TreeNode | null) {
@@ -476,7 +503,7 @@ export class TreeView {
     if (build.allocated.has(n.id)) {
       info.orphans = build.orphansOf(n.id);
       // a refund preview is alarming to leave on screen, so it needs the pointer on the node
-      if (show && hovering) {
+      if (show && hovering && n !== this.pointed) {
         const lost = new Set(info.orphans);
         for (const id of info.orphans) {
           const ln = model.nodes.get(id)!;

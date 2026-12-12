@@ -1,0 +1,225 @@
+import gsap from 'gsap';
+import { Build } from '../state/build';
+import type { Ctx } from './context';
+import { h, svg } from './dom';
+import { ICONS } from './icons';
+
+interface Saved {
+  id: string;
+  name: string;
+  code: string;
+  cls: string;
+  asc: string;
+  points: number;
+  at: number;
+}
+
+const KEY = 'pathweaver:builds';
+
+function ago(t: number): string {
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  if (m < 60 * 24) return `${Math.round(m / 60)} h ago`;
+  const d = Math.round(m / (60 * 24));
+  return d === 1 ? 'yesterday' : d < 30 ? `${d} days ago` : new Date(t).toLocaleDateString();
+}
+
+/**
+ * Named builds kept in this browser. A build is its share code, so saving is cheap and a saved
+ * build loads exactly as a shared link would. Loading can be undone.
+ */
+export class Builds {
+  readonly el: HTMLElement;
+  isOpen = false;
+  onToggle: (open: boolean) => void = () => {};
+  private list: Saved[] = [];
+  private input = h('input', { class: 'bd-name', type: 'text', maxlength: '40', spellcheck: 'false', 'aria-label': 'Name for this build' });
+  private saveBtn = h('button', { class: 'bd-save', onclick: () => this.save() }, 'Save');
+  private rows = h('div', { class: 'bd-list' });
+
+  constructor(private ctx: Ctx) {
+    this.el = h(
+      'div',
+      { class: 'builds glass', role: 'dialog', 'aria-label': 'Saved builds' },
+      h('h3', null, 'Saved builds'),
+      h('div', { class: 'bd-new' }, this.input, this.saveBtn),
+      this.rows,
+    );
+    ctx.root.append(this.el);
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+      if (Array.isArray(raw)) this.list = raw.filter((b) => b && typeof b.code === 'string' && typeof b.name === 'string');
+    } catch {
+      this.list = [];
+    }
+    this.input.addEventListener('keydown', (e) => {
+      e.stopPropagation(); // typing a name must not trigger the planner's shortcuts
+      if (e.key === 'Enter') this.save();
+      if (e.key === 'Escape') this.toggle(false);
+    });
+    this.input.addEventListener('input', () => this.syncSave());
+    // a click anywhere else puts it away
+    document.addEventListener('pointerdown', (e) => {
+      if (this.isOpen && !this.el.contains(e.target as Node) && !(e.target as HTMLElement).closest('[data-builds-toggle], .toast')) this.toggle(false);
+    });
+    ctx.build.on(() => this.isOpen && this.render());
+  }
+
+  /**
+   * Keep a build that is about to be replaced from outside (a shared link was opened), unless it
+   * is empty or already saved. Returns whether there was anything worth keeping.
+   */
+  stash(code: string): boolean {
+    const b = new Build(this.ctx.model);
+    if (!b.decode(code) || !b.cls) return false;
+    const used = b.pointsUsed();
+    if (used.main + used.asc === 0) return false;
+    if (this.list.some((s) => s.code === code)) return true;
+    const entry: Saved = { id: 'previous', name: 'My previous build', code, cls: b.cls.name, asc: b.asc?.name ?? '', points: used.main + used.asc, at: Date.now() };
+    this.list = [entry, ...this.list.filter((s) => s.id !== 'previous')];
+    this.persist();
+    if (this.isOpen) this.render();
+    return true;
+  }
+
+  /** The saved build that matches what is on the tree right now, if any. */
+  get current(): Saved | undefined {
+    const code = this.ctx.build.encode();
+    return code ? this.list.find((b) => b.code === code) : undefined;
+  }
+
+  toggle(open = !this.isOpen) {
+    if (open === this.isOpen) return;
+    this.isOpen = open;
+    this.el.classList.toggle('open', open);
+    if (open) {
+      this.render();
+      // Carry on under the same name only while it is plainly the same build being worked on.
+      // After a change of class the box starts empty, so a save makes a new entry, not an overwrite.
+      const active = this.active;
+      this.input.value = this.current?.name ?? (active && active.cls === this.ctx.build.cls?.name ? active.name : '');
+      this.syncSave();
+      gsap.fromTo(this.el, { opacity: 0, y: -6 }, { opacity: 1, y: 0, duration: 0.22, ease: 'power2.out' });
+      if (!matchMedia('(pointer: coarse)').matches) this.input.focus();
+    }
+    this.onToggle(open);
+  }
+
+  /** The saved build last loaded or saved: the one further edits most likely belong to. */
+  private activeId = '';
+  private get active(): Saved | undefined {
+    return this.list.find((b) => b.id === this.activeId);
+  }
+
+  private suggestion(): string {
+    const { build } = this.ctx;
+    if (!build.cls) return '';
+    const base = build.asc?.name ?? build.cls.name;
+    let name = base;
+    for (let i = 2; this.list.some((b) => b.name.toLowerCase() === name.toLowerCase()); i++) name = `${base} ${i}`;
+    return name;
+  }
+
+  private syncSave() {
+    const { build } = this.ctx;
+    const name = this.input.value.trim() || this.suggestion();
+    const same = this.list.find((b) => b.name.toLowerCase() === name.toLowerCase());
+    this.input.placeholder = this.suggestion() || 'Choose a class first';
+    this.saveBtn.disabled = !build.cls || (!!same && same.code === build.encode());
+    this.saveBtn.textContent = same ? (same.code === build.encode() ? 'Saved' : 'Update') : 'Save';
+  }
+
+  private persist() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(this.list));
+    } catch {
+      this.ctx.toast('This browser would not store the build');
+    }
+  }
+
+  private save() {
+    const { build } = this.ctx;
+    if (!build.cls) return;
+    const name = this.input.value.trim() || this.suggestion();
+    const used = build.pointsUsed();
+    const entry: Saved = { id: '', name, code: build.encode(), cls: build.cls.name, asc: build.asc?.name ?? '', points: used.main + used.asc, at: Date.now() };
+    const i = this.list.findIndex((b) => b.name.toLowerCase() === name.toLowerCase());
+    const old = i >= 0 ? this.list[i] : null;
+    if (old) {
+      if (old.code === entry.code) return;
+      entry.id = old.id;
+      this.list.splice(i, 1);
+    } else entry.id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    this.list.unshift(entry);
+    this.activeId = entry.id;
+    this.persist();
+    this.input.value = name;
+    this.render();
+    if (!old) return this.ctx.toast(`Saved “${name}”`);
+    // replacing a saved build is the one thing here that loses work, so it can be taken back
+    this.ctx.toast(`Updated “${name}”`, {
+      label: 'Undo',
+      run: () => {
+        const at = this.list.indexOf(entry);
+        if (at >= 0) this.list.splice(at, 1, old);
+        else this.list.unshift(old);
+        this.persist();
+        this.render();
+      },
+    });
+  }
+
+  private load(b: Saved) {
+    const { build, view } = this.ctx;
+    if (b.code === build.encode()) return this.toggle(false);
+    if (!build.load(b.code)) return this.ctx.toast('That build could not be read');
+    this.activeId = b.id;
+    this.toggle(false);
+    view.focusClass(1.3);
+    this.ctx.toast(`Loaded “${b.name}”`, { label: 'Undo', run: () => build.undo() });
+  }
+
+  private remove(b: Saved) {
+    const at = this.list.indexOf(b);
+    if (at < 0) return;
+    this.list.splice(at, 1);
+    this.persist();
+    this.render();
+    this.ctx.toast(`Deleted “${b.name}”`, {
+      label: 'Undo',
+      run: () => {
+        this.list.splice(Math.min(at, this.list.length), 0, b);
+        this.persist();
+        this.render();
+      },
+    });
+  }
+
+  private render() {
+    const now = this.ctx.build.encode();
+    this.syncSave();
+    if (!this.list.length) {
+      this.rows.replaceChildren(h('p', { class: 'bd-empty' }, 'Save a build to come back to it later, or to try another idea without losing this one. Builds are kept in this browser.'));
+      return;
+    }
+    this.rows.replaceChildren(
+      ...this.list.map((b) => {
+        const on = b.code === now;
+        const del = h('button', { class: 'bd-del', 'aria-label': `Delete ${b.name}`, title: 'Delete', onclick: () => this.remove(b) });
+        del.append(svg(ICONS.close));
+        return h(
+          'div',
+          { class: `bd-row${on ? ' on' : ''}` },
+          h(
+            'button',
+            { class: 'bd-load', onclick: () => this.load(b), 'aria-current': on ? 'true' : null },
+            h('b', null, b.name),
+            h('span', null, [b.asc ? `${b.cls} · ${b.asc}` : b.cls, `${b.points} point${b.points === 1 ? '' : 's'}`, on ? 'on the tree now' : ago(b.at)].join(' · ')),
+          ),
+          del,
+        );
+      }),
+    );
+  }
+}

@@ -44,8 +44,12 @@ paths, so `dist/` can be hosted from any sub-path.
 ## What it does
 
 - **Path allocation.** Hovering a node previews the shortest route from your build in ice blue;
-  double-clicking (or Shift-clicking) allocates it. Hovering an allocated node shows in red
-  everything that would be cut off if you refunded it.
+  double-clicking (or Shift-clicking) allocates it, and so does Enter while its card is open.
+  Hovering an allocated node shows in red everything that would be cut off if you refunded it.
+- **What it costs, everywhere.** Any list that names a node — search results, a keyword's
+  passives, the summary — shows how many points it is from your build, and lists are ordered
+  nearest first. A node's card adds up what the nodes along the way give you, or, for a refund,
+  what the nodes beyond it would take with them.
 - **Detail card.** A single click pins a node's card in a top corner, clear of the node and the
   path to it, where it stays until closed (Esc, the ×, or a click on empty space). It moves to
   the other corner by itself if the node ends up underneath it; the ⇄ button swaps corners and
@@ -67,18 +71,29 @@ paths, so `dist/` can be hosted from any sub-path.
 - **Attribute nodes.** Right-click an allocated attribute node to cycle Strength, Dexterity and
   Intelligence.
 - **Search.** `/` searches names and stat text, dims everything else and puts a beacon on each
-  match. Keywords and granted skills matching by name are offered first.
+  match. Keywords and granted skills matching by name are offered first. Moving through the
+  results previews each one's route on the tree; Enter flies to it and opens its card, and
+  Ctrl/⌘ + Enter allocates it. Results are the chosen class's own versions of the nodes it
+  swaps, ordered nearest first, and while a search is on, the names of everything else dim.
 - **Names at every zoom.** Notables and keystones are named at a constant text size however far
-  out you are. Where names would collide, the more important one is shown: the pinned or hovered
+  out you are, and a name can be hovered and clicked like its node. Where names would collide, the more important one is shown: the pinned or hovered
   node, then the previewed route, your allocated nodes, search matches, keystones, notables.
 - **Glow layer (WebGPU browsers).** From far out, search and keyword matches glow as clusters,
   the previewed route becomes a string of lights with a crest running toward its target, and
   the pinned node gets a halo. Without WebGPU the planner works the same, minus these glows.
 - **Summary.** `S` opens totals for attributes, combined stats by category, and the notables
-  and keystones taken.
+  and keystones taken. Pressing a total lights up the nodes it comes from. The Notables tab also
+  lists the notables and keystones that are cheapest to reach next. The `+` on an attribute
+  switches one attribute node to it, so a split can be rebalanced without finding the nodes.
+- **Saved builds.** `B` keeps named builds in this browser: save, update, load and delete, each
+  of which can be undone.
 - **Undo, redo, reset and share.** The build lives in the URL hash and in `localStorage`, so
-  reloading or opening a shared link restores it.
-- **Navigation.** Drag, scroll or pinch; minimap; `F` fits the tree, `H` returns to your start,
+  reloading or opening a shared link restores it. Opening someone else's link first puts the
+  build you were working on into Saved builds, and offers it back. A change that spends or
+  frees many points at once leaves an Undo prompt; the class picker says what a switch will
+  clear, and offers the old build back afterwards.
+- **Navigation.** Drag, scroll or pinch; a minimap that also marks the pinned node and, during
+  a search, where every match is; `F` fits the tree, `H` returns to your start,
   `?` lists every shortcut. On touch, the first tap opens the card and a second tap on the same
   node commits; on a phone the card is a sheet along the bottom edge.
 
@@ -126,7 +141,7 @@ src/
   gfx/      one file per render layer (labels.ts draws node names), camera.ts,
             stage.ts (renderer and post), aura.ts + aura.wgsl (the WebGPU glow layer),
             treeView.ts (ties layers to the build, input, hover and cascades)
-  ui/       HUD, class picker, tooltip, search, summary, minimap,
+  ui/       HUD, class picker, tooltip, search, summary, minimap, builds.ts (saved builds),
             inspector.ts (the pinned detail card), markup.ts (keyword and skill links)
   theme.ts  per-class accent and nebula colours
 scripts/

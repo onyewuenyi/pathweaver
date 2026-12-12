@@ -2,6 +2,7 @@ import gsap from 'gsap';
 import type { KeywordEntry, SkillEntry } from '../data/glossary';
 import { cleanStat, type TreeNode } from '../data/model';
 import type { Attr } from '../state/build';
+import { aggregateStats } from '../state/stats';
 import type { Ctx, InspectTarget } from './context';
 import { h, svg } from './dom';
 import { ICONS } from './icons';
@@ -67,6 +68,8 @@ export class Inspector {
   /** Width left for the tree, to notice the drawer opening or the window resizing. */
   private room = 0;
   private findBtn: HTMLButtonElement;
+  /** On a phone, the pinned node last checked for being hidden under the sheet. */
+  private cleared: TreeNode | null = null;
   /** Node whose allocate / refund button is under the pointer, previewed on the tree. */
   private previewing: TreeNode | null = null;
 
@@ -106,8 +109,13 @@ export class Inspector {
       this.hoverLink(e);
       // delegated, so the preview survives the page being re-rendered under the pointer
       const top = this.stack[this.stack.length - 1]?.target;
-      const on = top?.type === 'node' && (e.target as HTMLElement).closest('.cx-act.preview') ? top.node : null;
-      this.setPreview(on);
+      const el = e.target as HTMLElement;
+      const on = top?.type === 'node' && el.closest('.cx-act.preview') ? top.node : null;
+      // a row or chip naming another node points that node out on the tree
+      // (a finger has no hover: a tap would leave the node lit with nothing to put it out)
+      const row = on || e.pointerType === 'touch' ? null : el.closest<HTMLElement>('[data-node]');
+      const other = row && this.card.contains(row) ? this.ctx.model.nodes.get(Number(row.dataset.node)) ?? null : null;
+      this.setPreview(on ?? other, !on);
     });
     this.card.addEventListener('pointerleave', () => this.setPreview(null));
     this.card.addEventListener('scroll', () => this.hidePeek(), true); // scroll does not bubble
@@ -127,6 +135,15 @@ export class Inspector {
           e.preventDefault();
           e.stopImmediatePropagation();
           this.back();
+        } else if (e.key === 'Enter' && !typing && !e.repeat && !(e.target as HTMLElement).closest('a,button,[tabindex]')) {
+          // Enter takes or refunds the node the card is showing, unless a control has focus
+          const top = this.stack[this.stack.length - 1]?.target;
+          if (top?.type !== 'node' || top.node.kind === 'classStart' || top.node.kind === 'ascStart') return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          // a stray key press must not cut a branch off: that takes the button
+          if (this.ctx.build.allocated.has(top.node.id) && this.ctx.build.orphansOf(top.node.id).length > 1) return;
+          this.ctx.view.toggle(top.node);
         }
       },
       true,
@@ -192,6 +209,9 @@ export class Inspector {
     this.setPreview(null);
     this.clearHighlight();
     this.setAnchor(null);
+    this.cleared = null;
+    this.ctx.view.camera.inset.bottom = 0;
+    this.setSheet(0);
     this.el.dataset.state = 'closing';
     const done = () => {
       if (this.isOpen) return;
@@ -208,11 +228,13 @@ export class Inspector {
     } else gsap.to(this.card, { opacity: 0, scale: 0.94, y: 8, duration: 0.2, ease: 'power2.in', onComplete: done });
   }
 
-  private setPreview(n: TreeNode | null) {
+  private setPreview(n: TreeNode | null, gentle = false) {
     if (n === this.previewing) return;
     this.previewing = n;
-    this.ctx.view.setHover(n, true);
+    if (gentle) this.ctx.view.showNode(n);
+    else this.ctx.view.setHover(n, true);
   }
+
 
   private valid(t: InspectTarget) {
     const { codex } = this.ctx;
@@ -365,7 +387,18 @@ export class Inspector {
       x = (cam.width - w) / 2;
       y = vh - ht - 10;
       this.card.style.transformOrigin = '50% 100%';
+      // The sheet covers the lower part of the screen. Tell the camera, so "centre this node"
+      // means the middle of what is left, and bring a newly pinned node out from under it.
+      cam.inset.bottom = this.isOpen ? Math.min(ht + 10, vh * 0.62) : 0;
+      this.setSheet(this.isOpen ? ht + 10 : 0); // toasts rise above it
+      if (n && !moving && n !== this.cleared && this.isOpen) {
+        this.cleared = n;
+        const c = view.screenOf(n);
+        if (c.y > vh - ht - 40 || c.y < 130) cam.flyTo(n.x, n.y, cam.zoom, 0.55);
+      }
     } else {
+      cam.inset.bottom = 0;
+      this.setSheet(0);
       const slot = this.slot(this.side, w);
       x = slot.x;
       y = slot.y;
@@ -382,6 +415,15 @@ export class Inspector {
       if (Math.abs(x - this.pos.x) + Math.abs(y - this.pos.y) < 0.6) this.settled = true;
     }
     this.el.style.transform = `translate3d(${Math.round(this.pos.x)}px, ${Math.round(this.pos.y)}px, 0)`;
+  }
+
+  private sheet = -1;
+
+  /** Height of the phone sheet, published for anything that must stay clear of it. */
+  private setSheet(px: number) {
+    if (px === this.sheet) return;
+    this.sheet = px;
+    this.ctx.root.style.setProperty('--sheet', `${px}px`);
   }
 
   /** Top-left position of the card when docked in a corner. */
@@ -403,12 +445,12 @@ export class Inspector {
     if (n && view.camera.width > SHEET_WIDTH) {
       const w = this.el.offsetWidth || 384;
       const ht = Math.max(this.el.offsetHeight, 280);
-      const points = [{ ...view.screenOf(n), weight: 6 }];
-      for (const id of build.pathTo(n.id) ?? []) if (id !== n.id) points.push({ ...view.screenOf(model.nodes.get(id)!), weight: 1 });
+      // the pinned node's name hangs beside and below it, so it needs more room than a path node
+      const points = [{ ...view.screenOf(n), weight: 6, pad: 110 }];
+      for (const id of build.pathTo(n.id) ?? []) if (id !== n.id) points.push({ ...view.screenOf(model.nodes.get(id)!), weight: 1, pad: 34 });
       const hidden = (side: Side) => {
         const s = this.slot(side, w);
-        const pad = 34;
-        return points.reduce((sum, p) => sum + (p.x > s.x - pad && p.x < s.x + w + pad && p.y > s.y - pad && p.y < s.y + ht + pad ? p.weight : 0), 0);
+        return points.reduce((sum, p) => sum + (p.x > s.x - p.pad && p.x < s.x + w + p.pad && p.y > s.y - 34 && p.y < s.y + ht + 34 ? p.weight : 0), 0);
       };
       const other: Side = this.prefSide === 'left' ? 'right' : 'left';
       if (hidden(other) < hidden(this.prefSide)) next = other;
@@ -535,12 +577,13 @@ export class Inspector {
     const v = build.view(n);
     const taken = build.allocated.has(n.id);
     const sub = count > 1 ? `${kindLabel(n, this.ctx).label} · ${count} on the tree` : kindLabel(n, this.ctx).label;
+    const cost = taken ? null : build.costOf(n);
     return h(
       'button',
       { class: `cx-node ${n.kind}${taken ? ' taken' : ''}`, 'data-node': n.id },
       skillIcon(v.icon, n.kind, 30),
       h('span', { class: 'nd-text' }, h('b', null, cleanStat(v.name) || 'Passive'), h('span', null, sub)),
-      taken ? h('em', null, 'Allocated') : null,
+      taken ? h('em', null, 'Allocated') : cost !== null ? h('em', { class: 'cost', title: 'Points to reach it by the shortest path' }, cost === 0 ? 'Free' : `${cost} pt${cost === 1 ? '' : 's'}`) : null,
     );
   }
 
@@ -589,13 +632,16 @@ export class Inspector {
     // ---- what a click on the node would do
     let foot: HTMLElement | null = null;
     // buttons marked "preview" show on the tree exactly what they would change while hovered
-    const act = (cls: string, text: string, sub: string, run: () => void, preview = true) =>
-      h('button', { class: `cx-act ${cls}${preview ? ' preview' : ''}`, onclick: run }, h('b', null, text), sub ? h('span', null, sub) : null);
+    const act = (cls: string, text: string, sub: string, run: () => void, preview = true, key = preview) =>
+      h('button', { class: `cx-act ${cls}${preview ? ' preview' : ''}`, onclick: run }, h('b', null, text), sub ? h('span', null, sub) : null, key ? h('kbd', { title: 'Press Enter' }, '↵') : null);
     if (!build.cls) {
       foot = h('div', { class: 'cx-foot' }, act('plain', 'Choose a class', 'to start allocating', () => this.ctx.needClass(), false));
     } else if (!isRoot && allocated) {
-      const extra = build.orphansOf(n.id).length - 1;
-      foot = h('div', { class: 'cx-foot' }, act('refund', 'Refund', extra > 0 ? `also frees ${extra} node${extra > 1 ? 's' : ''} beyond it` : n.isFree ? 'free node' : 'returns 1 point', () => view.toggle(n)));
+      const lost = build.orphansOf(n.id).filter((id) => id !== n.id);
+      const extra = lost.length;
+      // refunding a node that others hang from gives those up too: say what that costs
+      if (extra > 0) body.push(this.routeTotals('Refunding also gives up', `${extra} node${extra === 1 ? '' : 's'} beyond it`, lost));
+      foot = h('div', { class: 'cx-foot' }, act('refund', 'Refund', extra > 0 ? `also frees ${extra} node${extra > 1 ? 's' : ''} beyond it` : n.isFree ? 'free node' : 'returns 1 point', () => view.toggle(n), true, extra === 0));
       if (n.isAttribute) {
         const cur = build.attrChoice.get(n.id) ?? build.defaultAttr();
         foot.prepend(
@@ -611,6 +657,8 @@ export class Inspector {
     } else if (!isRoot) {
       const path = build.pathTo(n.id);
       if (path) {
+        const before = path.slice(0, -1);
+        if (before.length) body.push(this.routeTotals('Along the way', `${before.length} node${before.length === 1 ? '' : 's'} before it`, before));
         const cost = path.filter((id) => !model.nodes.get(id)!.isFree).length;
         const left = build.pointsTotal()[n.ascendancy ? 'asc' : 'main'] - build.pointsUsed()[n.ascendancy ? 'asc' : 'main'];
         const sub = cost > left ? `${cost} points · ${cost - left} more than you have left` : path.length > 1 ? `${cost} points along the shortest path` : cost === 1 ? '1 point' : 'free';
@@ -620,6 +668,30 @@ export class Inspector {
       }
     }
     return this.pageShell(head, body, foot);
+  }
+
+  /**
+   * What a run of nodes adds up to. On the way to a target it is the rest of what the cost buys;
+   * beyond a node being refunded it is what goes with it.
+   */
+  private routeTotals(title: string, aside: string, ids: number[]): HTMLElement {
+    const { build, model, codex } = this.ctx;
+    const named = ids.map((id) => model.nodes.get(id)!).filter((n) => n.kind === 'notable' || n.kind === 'keystone');
+    const lines = aggregateStats(build, ids).map((l) => {
+      const el = h('div', { class: 'cx-stat small' });
+      el.append(markup(l.text, codex, { interactive: false }));
+      return el;
+    });
+    const first = 4;
+    return this.section(
+      title,
+      aside,
+      named.length
+        ? h('div', { class: 'cx-refs' }, named.map((s) => h('a', { class: `cx-ref ${s.kind}`, role: 'button', tabindex: '0', 'data-node': s.id }, cleanStat(build.view(s).name))))
+        : null,
+      ...lines.slice(0, first),
+      lines.length > first ? h('details', { class: 'cx-fold' }, h('summary', null, `${lines.length - first} more`), lines.slice(first)) : null,
+    );
   }
 
   private keywordPage(k: KeywordEntry): HTMLElement {
@@ -635,20 +707,23 @@ export class Inspector {
     const nodes = codex.nodesWithKeyword(k.id, model, build).filter((n) => n.kind !== 'classStart' && n.kind !== 'ascStart');
     if (nodes.length) {
       // identical small passives are shown once, with a count
-      const groups = new Map<string, { node: TreeNode; count: number; taken: boolean }>();
+      const groups = new Map<string, { node: TreeNode; count: number; taken: boolean; cost: number }>();
       for (const n of nodes) {
         const v = build.view(n);
         const key = `${v.name}|${v.stats.join('|')}`;
         const g = groups.get(key);
         const taken = build.allocated.has(n.id);
-        if (!g) groups.set(key, { node: n, count: 1, taken });
+        const cost = build.costOf(n) ?? Infinity;
+        if (!g) groups.set(key, { node: n, count: 1, taken, cost });
         else {
           g.count++;
-          if (taken && !g.taken) Object.assign(g, { node: n, taken });
+          // the copy nearest your build stands for the group, so its row leads somewhere useful
+          if (cost < g.cost) Object.assign(g, { node: n, taken, cost });
         }
       }
+      // nearest first: what you have, then what is cheapest to reach
       const rows = [...groups.values()].sort(
-        (a, b) => Number(b.taken) - Number(a.taken) || (RANK[a.node.kind] ?? 3) - (RANK[b.node.kind] ?? 3) || a.node.name.localeCompare(b.node.name),
+        (a, b) => a.cost - b.cost || (RANK[a.node.kind] ?? 3) - (RANK[b.node.kind] ?? 3) || a.node.name.localeCompare(b.node.name),
       );
       const shown = rows.slice(0, 6);
       const takenCount = nodes.filter((n) => build.allocated.has(n.id)).length;
@@ -657,7 +732,7 @@ export class Inspector {
       body.push(
         this.section(
           'On your tree',
-          `${nodes.length} passive${nodes.length === 1 ? '' : 's'}${takenCount ? ` · ${takenCount} allocated` : ''}`,
+          `${nodes.length} passive${nodes.length === 1 ? '' : 's'}${takenCount ? ` · ${takenCount} allocated` : ''}${rows.length > 1 && build.cls ? ' · nearest first' : ''}`,
           ...shown.map((g) => this.nodeRow(g.node, g.count)),
           h('div', { class: 'cx-more' }, rows.length > shown.length ? h('span', null, `and ${rows.length - shown.length} more`) : null, toggle),
         ),

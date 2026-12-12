@@ -55,6 +55,7 @@ export class Build {
   }
 
   private emit(e: BuildEvent) {
+    this.costCache = null;
     for (const fn of this.listeners) fn(e);
   }
 
@@ -164,6 +165,47 @@ export class Build {
     const path: number[] = [];
     for (let c = targetId; c !== -1 && !this.allocated.has(c); c = prev.get(c)!) path.push(c);
     return path.reverse();
+  }
+
+  private costCache: Map<number, number> | null = null;
+
+  /** Points needed to take every reachable node, found in one sweep outward from the build. */
+  private costs(): Map<number, number> {
+    if (this.costCache) return this.costCache;
+    const cost = new Map<number, number>();
+    const queue: number[] = [];
+    for (const id of this.allocated) {
+      cost.set(id, 0);
+      queue.push(id);
+    }
+    for (let qi = 0; qi < queue.length; qi++) {
+      const cur = this.model.nodes.get(queue[qi])!;
+      const domain = cur.ascendancy ?? null;
+      const c = cost.get(cur.id)!;
+      for (const nb of cur.adj) {
+        if (cost.has(nb)) continue;
+        const nn = this.model.nodes.get(nb)!;
+        if (!this.traversable(nn, domain)) continue;
+        cost.set(nb, c + (nn.isFree ? 0 : 1));
+        queue.push(nb);
+      }
+    }
+    return (this.costCache = cost);
+  }
+
+  /**
+   * Points it would take to allocate `n` along the shortest path: 0 when it is already taken,
+   * null when it cannot be reached. Cheap to call for many nodes: the tree is swept once per
+   * change to the build.
+   */
+  costOf(n: TreeNode): number | null {
+    if (this.allocated.has(n.id)) return 0;
+    if (!this.cls || !this.isAvailable(n)) return null;
+    if (n.isMultipleChoiceOption) {
+      const parent = n.multipleChoiceParent;
+      return parent !== null && this.allocated.has(parent) ? (n.isFree ? 0 : 1) : null;
+    }
+    return this.costs().get(n.id) ?? null;
   }
 
   /** Allocated nodes that become disconnected (including `id`) if `id` is refunded. */
@@ -291,6 +333,25 @@ export class Build {
     this.emit({ type: 'attr', node: id });
   }
 
+  /** How many allocated attribute nodes currently grant each attribute. */
+  attrNodes(): Record<Attr, number[]> {
+    const out: Record<Attr, number[]> = { str: [], dex: [], int: [] };
+    for (const id of this.allocated) {
+      if (this.model.nodes.get(id)!.isAttribute) out[this.attrChoice.get(id) ?? this.defaultAttr()].push(id);
+    }
+    return out;
+  }
+
+  /** Switch one attribute node to `to`, taking it from whichever other attribute has more of them. */
+  shiftAttr(to: Attr): boolean {
+    const by = this.attrNodes();
+    const from = (['str', 'dex', 'int'] as Attr[]).filter((a) => a !== to).sort((a, b) => by[b].length - by[a].length)[0];
+    const id = by[from][by[from].length - 1];
+    if (id === undefined) return false;
+    this.setAttr(id, to);
+    return true;
+  }
+
   resetPoints() {
     if (!this.cls) return;
     this.commit();
@@ -353,7 +414,18 @@ export class Build {
     return p.toString();
   }
 
-  decode(hash: string): boolean {
+  /** Replace the build with a share code, keeping the change on the undo stack. */
+  load(code: string): boolean {
+    const before = this.snapshot();
+    const undo = [...this.undoStack];
+    if (!this.decode(code, true)) return false;
+    this.undoStack = [...undo, before].slice(-200);
+    this.redoStack.length = 0;
+    this.emit({ type: 'load' });
+    return true;
+  }
+
+  decode(hash: string, quiet = false): boolean {
     const p = new URLSearchParams(hash.replace(/^#/, ''));
     const c = Number(p.get('c'));
     if (!p.has('c') || !this.model.classes[c]) return false;
@@ -381,7 +453,7 @@ export class Build {
     if (this.asc) this.allocated.add(this.asc.startNode);
     this.undoStack.length = 0;
     this.redoStack.length = 0;
-    this.emit({ type: 'load' });
+    if (!quiet) this.emit({ type: 'load' });
     return true;
   }
 }

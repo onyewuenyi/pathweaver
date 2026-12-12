@@ -18,6 +18,7 @@ export const ICONS = {
   back: s('<path d="m15 18-6-6 6-6"/>'),
   next: s('<path d="m9 18 6-6-6-6"/>'),
   close: s('<path d="M6 6l12 12M18 6 6 18"/>'),
+  bookmark: s('<path d="M7 3.500h10a1 1 0 0 1 1 1V21l-6-4.200L6 21V4.500a1 1 0 0 1 1-1z"/>'),
   swap: s('<path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/>'),
   spark: s('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.500 15.5 18 18M18 6l-2.5 2.5M8.500 15.5 6 18"/>'),
 };

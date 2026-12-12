@@ -1,7 +1,7 @@
 import type { KeywordEntry, SkillEntry } from '../data/glossary';
 import { cleanStat, type TreeNode } from '../data/model';
 import type { Ctx } from './context';
-import { escapeHtml, h, svg } from './dom';
+import { escapeHtml, h, isMac, svg } from './dom';
 import { ICONS } from './icons';
 import { skillIcon } from './sprites';
 
@@ -51,10 +51,14 @@ export class Search {
     this.input.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        this.move(e.key === 'ArrowDown' ? 1 : -1);
+        // the list folds away after a pick; an arrow brings it back where it was
+        if (!this.el.classList.contains('open') && this.items.length) {
+          this.setOpen(true);
+          this.setActive(this.active);
+        } else this.move(e.key === 'ArrowDown' ? 1 : -1);
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        this.go(this.active);
+        this.go(this.active, e.metaKey || e.ctrlKey);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (this.input.value) this.clear();
@@ -63,6 +67,12 @@ export class Search {
     });
     // keep focus in the field while clicking results
     this.list.addEventListener('pointerdown', (e) => e.preventDefault());
+    // resting on a result shows where it is and what reaching it takes
+    this.list.addEventListener('pointerover', (e) => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>('.result');
+      if (row && e.pointerType !== 'touch') this.setActive(Number(row.dataset.i), false);
+    });
+    this.list.addEventListener('pointerleave', () => this.point(null));
     ctx.build.on((e) => {
       if (e.type === 'class' || e.type === 'ascendancy' || e.type === 'load') this.run();
     });
@@ -80,6 +90,28 @@ export class Search {
 
   private setOpen(open: boolean) {
     this.el.classList.toggle('open', open);
+    if (!open) this.point(null);
+  }
+
+  /**
+   * A node as the chosen class sees it. Each class swaps a few nodes for its own, with another
+   * name and other stats, and it is those that must be searched and shown.
+   */
+  private seen(n: TreeNode): { name: string; stats: string[]; search: string; swapped: boolean } {
+    const o = this.ctx.build.cls?.overrides.get(n.id);
+    if (!o) return { name: n.name, stats: n.stats, search: n.search, swapped: false };
+    return { name: o.name, stats: o.stats, search: [o.name, ...o.stats.map(cleanStat)].join('\n').toLowerCase(), swapped: true };
+  }
+
+  private pointed = false;
+
+  /** Light a result's node and its route on the tree while the list is being browsed. */
+  private point(i: number | null) {
+    const it = i === null ? undefined : this.items[i];
+    const n = it?.type === 'nodes' ? it.group.nodes[it.group.cursor % it.group.nodes.length] : null;
+    if (!n && !this.pointed) return;
+    this.pointed = !!n;
+    this.ctx.view.showNode(n);
   }
 
   /** Put this search's highlight back on the tree after something else borrowed it. */
@@ -102,14 +134,19 @@ export class Search {
     const ids = new Set<number>();
     for (const n of model.nodeList) {
       if (n.kind === 'mastery' || n.kind === 'classStart' || n.kind === 'ascStart' || !build.isAvailable(n)) continue;
-      if (!this.terms.every((t) => n.search.includes(t))) continue;
+      const as = this.seen(n);
+      if (!this.terms.every((t) => as.search.includes(t))) continue;
       ids.add(n.id);
-      const key = `${n.name}|${n.stats.join('|')}`;
+      const key = `${as.name}|${as.stats.join('|')}`;
       const g = byKey.get(key);
       if (g) g.nodes.push(n);
-      else byKey.set(key, { nodes: [n], cursor: 0, rank: (RANK[n.kind] ?? 3) + (n.name.toLowerCase().includes(q) ? 0 : 0.5) });
+      else byKey.set(key, { nodes: [n], cursor: 0, rank: (RANK[n.kind] ?? 3) + (as.name.toLowerCase().includes(q) ? 0 : 0.5) });
     }
-    const groups = [...byKey.values()].sort((a, b) => a.rank - b.rank || a.nodes[0].name.localeCompare(b.nodes[0].name)).slice(0, 60);
+    // within a group of identical passives, lead with the copy nearest the build...
+    const far = (n: TreeNode) => build.costOf(n) ?? Infinity;
+    for (const g of byKey.values()) if (g.nodes.length > 1) g.nodes.sort((a, b) => far(a) - far(b));
+    // ...and among results of the same kind, the nearest comes first
+    const groups = [...byKey.values()].sort((a, b) => a.rank - b.rank || far(a.nodes[0]) - far(b.nodes[0]) || this.seen(a.nodes[0]).name.localeCompare(this.seen(b.nodes[0]).name)).slice(0, 60);
     const found = codex.find(q, 3);
     this.count.textContent = `${ids.size} match${ids.size === 1 ? '' : 'es'}`;
     view.setSearch(ids);
@@ -123,6 +160,15 @@ export class Search {
     this.active = Math.max(0, this.items.findIndex((it) => it.type === 'nodes'));
     this.render();
     this.setOpen(document.activeElement === this.input);
+  }
+
+  /** How far a result is from the build, so the nearest answer can be picked without visiting each. */
+  private costTag(n: TreeNode): HTMLElement | null {
+    const { build } = this.ctx;
+    if (!build.cls) return null;
+    if (build.allocated.has(n.id)) return h('span', { class: 'r-cost taken' }, 'Allocated');
+    const cost = build.costOf(n);
+    return cost === null ? null : h('span', { class: 'r-cost' }, cost === 0 ? 'Free' : `${cost} pt${cost === 1 ? '' : 's'}`);
   }
 
   private mark(text: string) {
@@ -147,6 +193,10 @@ export class Search {
       rows.push(it.type === 'nodes' ? this.nodeRow(it.group, i) : this.glossaryRow(it, i));
     });
     if (firstNode < 0) rows.push(h('div', { class: 'search-empty' }, 'Nothing on the tree matches that.'));
+    else if (!matchMedia('(pointer: coarse)').matches) {
+      const key = (k: string) => h('kbd', null, k);
+      rows.push(h('div', { class: 'search-keys' }, h('span', null, key('↵'), 'show'), h('span', null, key(isMac ? '⌘' : 'Ctrl'), key('↵'), 'allocate'), h('span', null, key('↑'), key('↓'), 'browse')));
+    }
     this.list.replaceChildren(...rows);
   }
 
@@ -168,25 +218,27 @@ export class Search {
   private nodeRow(g: Group, i: number): HTMLElement {
     const n = g.nodes[0];
     const v = this.ctx.build.view(n);
-    const stats = [...n.stats, ...n.variants.flat()].map(cleanStat);
+    const as = this.seen(n);
+    const stats = [...as.stats, ...(as.swapped ? [] : n.variants.flat())].map(cleanStat);
     const hit = stats.find((s) => this.terms.some((t) => s.toLowerCase().includes(t))) ?? stats[0] ?? '';
     const tag = n.kind === 'keystone' ? 'Keystone' : n.kind === 'notable' ? 'Notable' : n.kind === 'jewel' ? 'Jewel' : g.nodes.length > 1 ? `×${g.nodes.length}` : '';
     return h(
       'button',
       { class: `result${i === this.active ? ' active' : ''}`, 'data-i': i, onclick: () => this.go(i), tabindex: '-1' },
       skillIcon(v.icon, n.kind, 28),
-      h('div', { style: { minWidth: '0' } }, h('div', { class: 'r-name', html: this.mark(cleanStat(n.name)) }), h('div', { class: 'r-sub', html: this.mark(hit.replace(/\n/g, ' · ')) })),
-      h('span', { class: `r-tag ${n.kind}` }, tag),
+      h('div', { style: { minWidth: '0' } }, h('div', { class: 'r-name', html: this.mark(cleanStat(as.name)) }), h('div', { class: 'r-sub', html: this.mark(hit.replace(/\n/g, ' · ')) })),
+      h('span', { class: 'r-side' }, h('span', { class: `r-tag ${n.kind}` }, tag), this.costTag(n)),
     );
   }
 
-  private setActive(i: number) {
+  private setActive(i: number, scroll = true) {
     this.active = i;
     for (const row of this.list.querySelectorAll<HTMLElement>('.result')) {
       const on = Number(row.dataset.i) === i;
       row.classList.toggle('active', on);
-      if (on) row.scrollIntoView({ block: 'nearest' });
+      if (on && scroll) row.scrollIntoView({ block: 'nearest' });
     }
+    if (this.el.classList.contains('open')) this.point(i);
   }
 
   private move(d: number) {
@@ -194,14 +246,22 @@ export class Search {
     this.setActive((this.active + d + this.items.length) % this.items.length);
   }
 
-  private go(i: number) {
+  private go(i: number, allocate = false) {
     const it = this.items[i];
     if (!it) return;
-    this.setActive(i);
+    this.setActive(i, false);
     if (it.type === 'nodes') {
+      const { view, build } = this.ctx;
       const g = it.group;
       const n = g.nodes[g.cursor++ % g.nodes.length];
-      this.ctx.view.flyToNode(n, Math.max(this.ctx.view.camera.zoom, 0.52), 1.15);
+      // fold the list away so the node it flies to is not hidden behind it, and open its card:
+      // what it does, what reaching it costs and the button to take it are then one step away
+      this.setOpen(false);
+      this.ctx.inspect({ type: 'node', node: n });
+      view.flyToNode(n, Math.max(view.camera.zoom, 0.52), 1.15);
+      if (allocate && !build.allocated.has(n.id)) view.toggle(n);
+      // on a phone the keyboard would sit on top of the card
+      if (matchMedia('(pointer: coarse)').matches) this.input.blur();
       return;
     }
     // a glossary entry opens in the detail card; the field lets go so the card can be read

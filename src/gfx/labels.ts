@@ -141,6 +141,8 @@ export class LabelLayer {
   private dirty = true;
   private grid = new Map<number, number[]>();
   private rects: number[] = [];
+  /** Screen boxes of the names currently shown, with the node each belongs to. */
+  private hits: { x0: number; y0: number; x1: number; y1: number; node: TreeNode }[] = [];
 
   constructor(
     private model: TreeModel,
@@ -379,6 +381,7 @@ export class LabelLayer {
     target.fill(0);
     grid.clear();
     rects.length = 0;
+    this.hits.length = 0;
 
     const zoom = cam.zoom;
     const onPath = new Set<number>();
@@ -388,7 +391,7 @@ export class LabelLayer {
     const gapX = 6 + Math.min(1, Math.max(0, (0.3 - zoom) / 0.3)) * 16;
     const gapY = 1 + Math.min(1, Math.max(0, (0.3 - zoom) / 0.3)) * 5;
 
-    const picks: { i: number; n: TreeNode; score: number }[] = [];
+    const picks: { i: number; n: TreeNode; score: number; quiet: boolean }[] = [];
     for (const n of inView(110 / zoom)) {
       const i = this.slotOf.get(n.id);
       if (i === undefined || this.dim[i * 2] === 0) continue;
@@ -404,14 +407,15 @@ export class LabelLayer {
       if (match) score += 400;
       if (path) score += 600;
       if (focused) score += 2000;
-      if (this.state[i * 2] > 0.5) score += 45; // keep what is already showing, so panning does not flicker
+      if (this.state[i * 2] > 0.2) score += 45; // keep what is already showing, so panning does not flicker
       score += ((Math.imul(n.id, 2654435761) >>> 0) / 4294967296) * 30;
       tint[i] = focused ? TINT.focus : path ? TINT.path : allocated ? TINT.allocated : TINT.base;
-      picks.push({ i, n, score });
+      // while a search has the tree dimmed, the names of everything it did not find step back too
+      picks.push({ i, n, score, quiet: !!matches && !match && !focused && !path && !allocated });
     }
     picks.sort((a, b) => b.score - a.score);
 
-    for (const { i, n } of picks) {
+    for (const { i, n, quiet } of picks) {
       const s = cam.worldToScreen(n.x, n.y);
       const w = this.dim[i * 2] - PAD * 2 + gapX * 2;
       const h = this.dim[i * 2 + 1] - PAD * 2 + gapY * 2;
@@ -429,8 +433,16 @@ export class LabelLayer {
           else grid.set(key, [r]);
         }
       }
-      target[i] = 1;
+      target[i] = quiet ? 0.3 : 1;
+      this.hits.push({ x0: x0 + gapX - 3, y0: y0 + gapY - 2, x1: x0 + w - gapX + 3, y1: y0 + h - gapY + 2, node: n });
     }
+  }
+
+  /** The node whose name is under a screen point, so a name can be hovered and clicked like its node. */
+  hit(sx: number, sy: number): TreeNode | null {
+    if (!this.mesh.visible || this.fade < 0.5) return null;
+    for (const r of this.hits) if (sx >= r.x0 && sx <= r.x1 && sy >= r.y0 && sy <= r.y1) return r.node;
+    return null;
   }
 
   private collides(x0: number, y0: number, x1: number, y1: number) {

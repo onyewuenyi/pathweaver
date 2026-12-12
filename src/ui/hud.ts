@@ -4,6 +4,7 @@ import type { Ctx } from './context';
 import { h, isMac, svg } from './dom';
 import { ICONS } from './icons';
 import type { ClassPicker } from './picker';
+import { Builds } from './builds';
 import { Search } from './search';
 import { classThumb } from './sprites';
 import type { Summary } from './summary';
@@ -28,9 +29,11 @@ export class Hud {
   private undoBtn: HTMLButtonElement;
   private redoBtn: HTMLButtonElement;
   private panelBtn: HTMLButtonElement;
+  private buildsBtn!: HTMLButtonElement;
+  readonly builds!: Builds;
   private help: HTMLElement;
   private hint: HTMLElement | null = null;
-  private toasts = h('div', { class: 'toasts' });
+  private toasts = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
 
   constructor(private ctx: Ctx, private picker: ClassPicker, private summary: Summary) {
     const { build, view, root } = ctx;
@@ -46,6 +49,10 @@ export class Hud {
     this.undoBtn = iconBtn(ICONS.undo, `Undo  ${mod} Z`, () => build.undo());
     this.redoBtn = iconBtn(ICONS.redo, `Redo  ${mod} ⇧ Z`, () => build.redo(), 'hide-sm');
     this.panelBtn = iconBtn(ICONS.panel, 'Build summary  S', () => summary.toggle(), 'tip-left');
+    this.builds = new Builds(ctx);
+    this.buildsBtn = iconBtn(ICONS.bookmark, 'Saved builds  B', () => this.builds.toggle(), 'tip-left');
+    this.buildsBtn.dataset.buildsToggle = '';
+    this.builds.onToggle = (open) => this.buildsBtn.classList.toggle('on', open);
     const actions = h(
       'div',
       { class: 'actions glass' },
@@ -53,6 +60,7 @@ export class Hud {
       this.redoBtn,
       iconBtn(ICONS.reset, 'Reset points', () => this.reset(), 'hide-sm'),
       iconBtn(ICONS.link, 'Copy share link', () => this.share()),
+      this.buildsBtn,
       this.panelBtn,
     );
 
@@ -61,7 +69,7 @@ export class Hud {
       { class: 'topbar hidden' },
       h('div', { class: 'cluster left' }, brand, chip),
       this.search.el,
-      h('div', { class: 'cluster right' }, h('div', { class: 'points glass' }, this.ptMain.el, this.ptAsc.el), actions),
+      h('div', { class: 'cluster right' }, h('button', { class: 'points glass', title: 'Build summary  S', 'aria-label': 'Open the build summary', onclick: () => summary.toggle() }, this.ptMain.el, this.ptAsc.el), actions),
     );
 
     this.help = h(
@@ -76,14 +84,16 @@ export class Hud {
             [['Click'], 'Pin a node’s card · follow its keywords'],
             [['Double-click'], 'Allocate the shortest path, or refund'],
             [['⇧', 'Click'], 'Allocate or refund in one click'],
+            [['Enter'], 'Allocate or refund the pinned node'],
             [['Right-click'], 'Switch an attribute node'],
             [['Esc'], 'Close the card  ·  ⌫ steps back a page'],
             [['Scroll'], 'Zoom toward the cursor'],
-            [['/'], 'Search'],
+            [['/'], 'Search  ·  ↵ shows a result, ' + mod + ' ↵ allocates it'],
             [[mod, 'Z'], 'Undo  ·  add ⇧ to redo'],
             [['F'], 'Fit the whole tree'],
             [['H'], 'Return to your start'],
             [['S'], 'Build summary'],
+            [['B'], 'Saved builds'],
             [['C'], 'Change class'],
           ] as [string[], string][]
         ).flatMap(([keys, text]) => [h('dt', null, keys.map((k) => h('kbd', null, k))), h('dd', null, text)]),
@@ -199,7 +209,7 @@ export class Hud {
     }
   }
 
-  toast(message: string, action?: { label: string; run: () => void }) {
+  toast(message: string, action?: { label: string; run: () => void; hold?: number }) {
     const el = h('div', { class: 'toast glass' }, message);
     const leave = () => gsap.to(el, { opacity: 0, y: 8, duration: 0.3, onComplete: () => el.remove() });
     if (action) {
@@ -219,7 +229,7 @@ export class Hud {
     while (this.toasts.children.length > 2) this.toasts.firstElementChild!.remove();
     this.toasts.append(el);
     gsap.from(el, { opacity: 0, y: 14, scale: 0.96, duration: 0.4, ease: 'back.out(1.6)' });
-    gsap.delayedCall(action ? 5 : 2.6, leave);
+    gsap.delayedCall(action ? action.hold ?? 5 : 2.6, leave);
   }
 
   /** One-time coaching line shown after the first class pick. */
@@ -265,7 +275,8 @@ export class Hud {
         return;
       }
       if (e.key === 'Escape') {
-        if (this.picker.isOpen && build.cls) this.picker.close();
+        if (this.builds.isOpen) this.builds.toggle(false);
+        else if (this.picker.isOpen && build.cls) this.picker.close();
         else if (this.help.classList.contains('open')) this.help.classList.remove('open');
         else if (!typing) this.search.clear();
         return;
@@ -288,6 +299,11 @@ export class Hud {
         case 's':
         case 'S':
           this.summary.toggle();
+          break;
+        case 'b':
+        case 'B':
+          e.preventDefault(); // or the letter lands in the name box as it takes focus
+          this.builds.toggle();
           break;
         case 'c':
         case 'C':

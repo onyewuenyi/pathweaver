@@ -7,6 +7,8 @@ export interface StatLine {
   text: string;
   count: number;
   category: string;
+  /** The nodes this line was added up from. */
+  sources: number[];
 }
 
 const NUM = /[-+]?\d+(?:\.\d+)?/g;
@@ -37,10 +39,10 @@ function format(template: string, values: number[]): string {
   });
 }
 
-/** Sum identical stat templates across every allocated node. */
-export function aggregateStats(build: Build): StatLine[] {
+/** Sum identical stat templates across a set of nodes: by default, every allocated one. */
+export function aggregateStats(build: Build, ids: Iterable<number> = build.allocated): StatLine[] {
   const lines = new Map<string, StatLine>();
-  for (const id of build.allocated) {
+  for (const id of ids) {
     const n = build.model.nodes.get(id)!;
     if (n.kind === 'classStart' || n.kind === 'ascStart') continue;
     for (const raw of build.view(n).stats) {
@@ -51,9 +53,10 @@ export function aggregateStats(build: Build): StatLine[] {
         const line = lines.get(key);
         if (line) {
           line.count++;
+          if (line.sources[line.sources.length - 1] !== id) line.sources.push(id);
           values.forEach((v, i) => (line.values[i] = (line.values[i] ?? 0) + Math.abs(v)));
         } else {
-          lines.set(key, { template, values: values.map(Math.abs), text: '', count: 1, category: categorize(part) });
+          lines.set(key, { template, values: values.map(Math.abs), text: '', count: 1, category: categorize(part), sources: [id] });
         }
       }
     }

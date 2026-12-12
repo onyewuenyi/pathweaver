@@ -12,7 +12,8 @@ export interface Ctx {
   view: TreeView;
   codex: Codex;
   root: HTMLElement;
-  toast(message: string, action?: { label: string; run: () => void }): void;
+  /** `hold` keeps a message with an action up for that many seconds instead of the usual five. */
+  toast(message: string, action?: { label: string; run: () => void; hold?: number }): void;
   /** Open the detail card on a node, keyword or skill. */
   inspect(target: InspectTarget): void;
   /** Ask the player to pick a class (nothing can be allocated without one). */

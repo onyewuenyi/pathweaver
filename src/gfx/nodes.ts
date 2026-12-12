@@ -236,7 +236,10 @@ void main() {
   // search beacon
   float ph = fract(uTime * 0.65 + seed);
   float beacon = exp(-pow((r - mix(1.0, MARGIN - 0.25, ph)) * 4.5, 2.0)) * (1.0 - ph);
-  add += vec3(0.55, 0.95, 1.0) * match * (beacon * 1.5 + rim * 0.7 + fall * 0.25);
+  // close in, a match covers enough of the screen to wash its own art out, so the light pulls
+  // back to a ring and the icon stays readable
+  float near = smoothstep(9.0, 30.0, pxR);
+  add += vec3(0.55, 0.95, 1.0) * match * (beacon * mix(1.5, 0.42, near) + rim * mix(0.7, 0.5, near) + fall * mix(0.25, 0.03, near));
 
   // intro: each node flares as the reveal wave passes
   add += vec3(0.7, 0.82, 1.0) * exp(-max(vX.w, 0.0) * 3.2) * step(0.0, vX.w) * fall * 0.9;

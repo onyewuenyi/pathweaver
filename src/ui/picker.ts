@@ -80,6 +80,8 @@ export class ClassPicker {
         return card;
       }),
     );
+    const used = build.pointsUsed();
+    const spent = used.main + used.asc;
     this.inner.replaceChildren(
       h('div', { class: 'eyebrow' }, 'Path of Exile 2 · Passive Tree'),
       h('h1', null, 'Choose your path'),
@@ -89,6 +91,8 @@ export class ClassPicker {
         'div',
         { class: 'picker-foot' },
         build.cls ? h('button', { class: 'link-btn', onclick: () => this.close() }, 'Keep current build') : 'Fan-made planner · not affiliated with Grinding Gear Games',
+        // say what a switch costs before it is made, not only after
+        spent > 0 ? h('p', { class: 'picker-note' }, `Another class starts a fresh tree. Your ${spent} allocated point${spent === 1 ? '' : 's'} can be restored straight afterwards.`) : null,
       ),
     );
   }

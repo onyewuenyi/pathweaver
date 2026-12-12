@@ -16,6 +16,7 @@ import { Summary } from './ui/summary';
 import { Tooltip } from './ui/tooltip';
 
 const STORE_KEY = 'pathweaver:build';
+const TITLE = document.title;
 
 async function boot() {
   const canvas = document.getElementById('stage') as HTMLCanvasElement;
@@ -59,7 +60,8 @@ async function boot() {
 
   // ---- scene <-> interface wiring
   // the pinned card already describes its node, so the hover tooltip stays out of its way
-  view.onHover = (info) => tooltip.show(pick.isOpen || info?.node === view.pinned ? null : info);
+  // ...and a node lit from a list (a card row, a search result) is already described there
+  view.onHover = (info) => tooltip.show(pick.isOpen || info?.node === view.pinned || view.pointing ? null : info);
   view.onInspect = (node) => {
     if (pick.isOpen) return;
     if (node) card.open({ type: 'node', node });
@@ -67,6 +69,23 @@ async function boot() {
   };
   card.onAnchor = (node) => view.setPinned(node);
   card.onClearHighlight = () => hud!.search.reapply();
+  summary.onClearHighlight = () => hud!.search.reapply();
+  // one click can spend or free a lot of points: always leave a way straight back
+  let spent = 0;
+  build.on((e) => {
+    const used = build.pointsUsed();
+    const now = used.main + used.asc;
+    const undo = { label: 'Undo', run: () => build.undo() };
+    if (e.type === 'allocate' && e.nodes.length >= 8) ctx.toast(`Allocated ${e.nodes.length} nodes`, undo);
+    else if (e.type === 'deallocate' && e.nodes.length >= 2) ctx.toast(`Refunded ${e.nodes.length} nodes`, undo);
+    // picking another class or ascendancy quietly drops the points that belonged to the old one
+    // (while the picker is up it reports once, when it closes, with the whole change undone at once)
+    else if ((e.type === 'class' || e.type === 'ascendancy') && spent > now && !pick.isOpen) {
+      const lost = spent - now;
+      ctx.toast(`Changing ${e.type === 'class' ? 'class' : 'ascendancy'} cleared ${lost} point${lost === 1 ? '' : 's'}`, undo);
+    }
+    spent = now;
+  });
   view.onNeedClass = () => ctx.needClass();
   let lastDenied = 0;
   view.onDenied = (n) => {
@@ -87,11 +106,20 @@ async function boot() {
     view.covered = pick.isOpen;
   };
 
-  pick.onOpen = () => card.close();
+  let beforePick = { code: '', spent: 0 };
+  pick.onOpen = () => {
+    card.close();
+    beforePick = { code: build.encode(), spent };
+  };
   pick.onPreview = (name) => view.previewTheme(name);
   pick.onClose = (changed) => {
     hud!.reveal();
     if (!build.cls) return;
+    const lost = beforePick.spent - spent;
+    if (changed && lost > 0 && beforePick.code) {
+      const was = beforePick.code;
+      ctx.toast(`Your new choice cleared ${lost} point${lost === 1 ? '' : 's'}`, { label: 'Restore', hold: 10, run: () => build.load(was) && view.focusClass(1.3) });
+    }
     if (changed) {
       view.focusClass(1.9);
       hud!.showHint();
@@ -103,11 +131,26 @@ async function boot() {
     const code = build.encode();
     history.replaceState(null, '', code ? `#${code}` : location.pathname + location.search);
     if (code) localStorage.setItem(STORE_KEY, code);
+    // tabs, bookmarks and history entries should say which build they hold
+    const used = build.pointsUsed();
+    const who = build.cls ? [build.asc?.name ?? build.cls.name, `${used.main + used.asc} pts`].join(' · ') : '';
+    document.title = who ? `${who} — Pathweaver` : TITLE;
   };
-  const restored = (location.hash.length > 1 && build.decode(location.hash)) || build.decode(localStorage.getItem(STORE_KEY) ?? '');
+  // A shared link replaces what this browser was holding. Find out before it is overwritten,
+  // so the build that was being worked on can be kept and offered back.
+  const mine = localStorage.getItem(STORE_KEY) ?? '';
+  const fromLink = location.hash.length > 1 && build.decode(location.hash);
+  const restored = fromLink || build.decode(mine);
+  const replaced = fromLink && mine !== build.encode() && hud.builds.stash(mine) ? mine : '';
+  if (restored) save();
   build.on(save);
   window.addEventListener('hashchange', () => {
-    if (location.hash.slice(1) !== build.encode()) build.decode(location.hash);
+    if (location.hash.slice(1) === build.encode()) return;
+    // a link pasted into this tab: load it so that Undo brings the old build back
+    if (build.load(location.hash)) {
+      view.focusClass(1.3);
+      ctx.toast('Opened a shared build', { label: 'Undo', run: () => build.undo() });
+    }
   });
 
   // ---- go
@@ -128,6 +171,18 @@ async function boot() {
       hud!.reveal();
       view.focusClass(2);
     });
+    if (replaced) {
+      gsap.delayedCall(3.2, () =>
+        ctx.toast('Opened a shared build · yours is in Saved builds', {
+          label: 'Go back to mine',
+          hold: 12,
+          run: () => {
+            build.load(replaced);
+            view.focusClass(1.3);
+          },
+        }),
+      );
+    }
   } else {
     gsap.delayedCall(1.5, () => pick.open('class'));
   }

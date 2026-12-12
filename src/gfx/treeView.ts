@@ -9,6 +9,7 @@ import { Camera } from './camera';
 import { DecalLayer } from './decals';
 import { drawDuration, EdgeLayer } from './edges';
 import { HubLayer } from './hub';
+import { LabelLayer } from './labels';
 import { NodeLayer } from './nodes';
 import { now, shared } from './shared';
 import { SparkLayer } from './sparks';
@@ -42,6 +43,9 @@ export class TreeView {
   onContext: (node: TreeNode, sx: number, sy: number) => void = () => {};
   onFrame: () => void = () => {};
 
+  /** Names under notables and keystones. */
+  readonly labels: LabelLayer;
+
   private grid = new Map<number, TreeNode[]>();
   private previewNodes: TreeNode[] = [];
   private previewEdges: TreeEdge[] = [];
@@ -66,7 +70,8 @@ export class TreeView {
   ) {
     this.camera = new Camera(model.bounds);
     this.icons = model.nodeList.map((n) => n.icon);
-    stage.scene.add(bg.mesh, hub.group, decals.mesh, edges.mesh, nodes.mesh, sparks.mesh);
+    this.labels = new LabelLayer(model, build);
+    stage.scene.add(bg.mesh, hub.group, decals.mesh, edges.mesh, nodes.mesh, sparks.mesh, this.labels.mesh);
     stage.resize();
     this.camera.resize(stage.width, stage.height);
     this.camera.jumpTo(0, 0, this.camera.fitZoom());
@@ -108,6 +113,7 @@ export class TreeView {
     this.nodes.flush();
     this.edges.flush();
     this.sparks.flush();
+    this.labels.update(dt, this.camera, this.stage.renderer, { pinned: this.pinned, hovered: this.hovered, path: this.previewNodes, matches: this.search }, (pad) => this.nodesInView(pad));
     this.stage.render();
     this.onFrame();
   }
@@ -313,6 +319,7 @@ export class TreeView {
   // ------------------------------------------------------------------ search
 
   setSearch(matches: Set<number> | null, owner = 'search') {
+    this.labels.invalidate();
     this.search = matches;
     this.searchOwner = matches ? owner : '';
     this.refresh();
@@ -392,6 +399,7 @@ export class TreeView {
 
   setHover(n: TreeNode | null, force = false) {
     if (n === this.hovered && !force) return;
+    this.labels.invalidate();
     const { nodes, edges, build, model } = this;
     for (const p of this.previewNodes) {
       nodes.set('path', p, false);

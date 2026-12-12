@@ -1368,44 +1368,6 @@ kbd {
 
 /* ------------------------------------------------------------------ node labels */
 
-.labels {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none !important;
-  transition: opacity 0.3s;
-}
-
-.label {
-  position: absolute;
-  top: 0;
-  left: 0;
-  font-family: var(--font-display);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  color: #b9ad92;
-  white-space: nowrap;
-  text-shadow:
-    0 1px 2px #000,
-    0 0 10px #000,
-    0 0 4px #000;
-  will-change: transform;
-}
-
-.label.keystone {
-  font-size: 12.5px;
-  color: #dcc48a;
-}
-
-.label.on {
-  color: var(--gold-bright);
-  text-shadow:
-    0 1px 2px #000,
-    0 0 10px #000,
-    0 0 14px rgba(233, 196, 106, 0.55);
-}
-
 /* ------------------------------------------------------------------ keyword links */
 
 .kw {

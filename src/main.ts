@@ -9,7 +9,6 @@ import { Build, type Attr } from './state/build';
 import type { Ctx } from './ui/context';
 import { Hud } from './ui/hud';
 import { Inspector } from './ui/inspector';
-import { Labels } from './ui/labels';
 import { Minimap } from './ui/minimap';
 import { ClassPicker } from './ui/picker';
 import { loadSkillSheet } from './ui/sprites';
@@ -49,7 +48,6 @@ async function boot() {
   const summary = new Summary(ctx);
   hud = new Hud(ctx, pick, summary);
   const minimap = new Minimap(ctx);
-  const labels = new Labels(ctx);
   const card = (inspector = new Inspector(ctx));
 
   // ---- scene <-> interface wiring
@@ -79,8 +77,7 @@ async function boot() {
     tooltip.place();
     card.place();
     minimap.update();
-    labels.hidden = pick.isOpen;
-    labels.update();
+    view.labels.hidden = pick.isOpen;
   };
 
   pick.onOpen = () => card.close();

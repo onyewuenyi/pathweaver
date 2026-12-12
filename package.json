@@ -17,7 +17,9 @@
     "@fontsource-variable/cinzel": "^5.3.1",
     "@fontsource-variable/inter": "^5.3.1",
     "gsap": "^3.15.1",
-    "three": "^0.187.0"
+    "motion": "^15.0.2",
+    "three": "^0.187.0",
+    "vgpu": "^0.6.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

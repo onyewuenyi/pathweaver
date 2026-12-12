@@ -228,17 +228,20 @@ void main() {
   add *= mix(1.0, 0.2, dim);
   col.rgb *= mix(1.0, 0.24, dim);
 
+  // close in, a lit node covers enough of the screen to wash its own art out (and to bloom into
+  // a white disc), so the light pulls back to a rim and the icon stays readable
+  float near = smoothstep(9.0, 30.0, pxR);
+  float fill = mix(1.0, 0.16, near);
+  float edge = mix(1.0, 0.74, near);
+
   // interaction light is never dimmed
-  add += ICE * path * (0.45 * fall + 0.75 * rim) * (0.78 + 0.22 * sin(uTime * 6.0 + seed * 40.0));
-  add += vec3(1.0, 0.95, 0.86) * hover * (0.3 * fall + 0.55 * rim);
-  add += RED * refund * (0.55 * fall + 0.8 * rim) * (0.72 + 0.28 * sin(uTime * 9.0));
+  add += ICE * path * (0.45 * fall * fill + 0.75 * rim * edge) * (0.78 + 0.22 * sin(uTime * 6.0 + seed * 40.0));
+  add += vec3(1.0, 0.95, 0.86) * hover * (0.3 * fall * fill + 0.55 * rim * edge);
+  add += RED * refund * (0.55 * fall * fill + 0.8 * rim * edge) * (0.72 + 0.28 * sin(uTime * 9.0));
 
   // search beacon
   float ph = fract(uTime * 0.65 + seed);
   float beacon = exp(-pow((r - mix(1.0, MARGIN - 0.25, ph)) * 4.5, 2.0)) * (1.0 - ph);
-  // close in, a match covers enough of the screen to wash its own art out, so the light pulls
-  // back to a ring and the icon stays readable
-  float near = smoothstep(9.0, 30.0, pxR);
   add += vec3(0.55, 0.95, 1.0) * match * (beacon * mix(1.5, 0.42, near) + rim * mix(0.7, 0.5, near) + fall * mix(0.25, 0.03, near));
 
   // intro: each node flares as the reveal wave passes

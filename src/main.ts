@@ -124,7 +124,7 @@ async function boot() {
       ctx.toast(`Your new choice cleared ${lost} point${lost === 1 ? '' : 's'}`, { label: 'Restore', hold: 10, run: () => build.load(was) && view.focusClass(1.3) });
     }
     if (changed) {
-      view.focusClass(1.9);
+      view.focusClass(2.1, true);
       hud!.showHint();
     }
   };
@@ -182,7 +182,7 @@ async function boot() {
   if (restored) {
     gsap.delayedCall(2.1, () => {
       hud!.reveal();
-      view.focusClass(2);
+      view.focusClass(2.1, true);
     });
     // a link that carries a loadout opens on the build sheet: that is what was shared
     if (fromLink && linkedItem && build.loadout.gear[linkedItem]) gsap.delayedCall(2.6, () => hud!.loadout.openSlot(linkedItem));

@@ -97,9 +97,12 @@ void main() {
     float march = fract(sWorld / 110.0 - uTime * (refund ? -1.1 : 1.5));
     float dash = 0.55 + 0.45 * smoothstep(0.0, 0.2, march) * smoothstep(0.75, 0.5, march);
     vec3 pc = refund ? RED * (1.25 + 0.35 * sin(uTime * 9.0)) : ICE * 1.7 * dash + vec3(0.9, 0.97, 1.0) * 0.25;
+    // close in the line is wide enough to bloom into a white beam: hold it under the threshold
+    float wide = smoothstep(1.1, 3.2, vHalfPx);
+    pc *= mix(1.0, refund ? 0.78 : 0.6, wide);
     rgb = mix(rgb, pc, prev);
     a = mix(a, 1.0, prev);
-    light += (refund ? RED : ICE) * glow * prev * 0.38;
+    light += (refund ? RED : ICE) * glow * prev * 0.38 * mix(1.0, 0.45, wide);
   }
 
   float cov = a * core * thin;

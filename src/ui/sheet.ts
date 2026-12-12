@@ -1,4 +1,3 @@
-import gsap from 'gsap';
 import { Catalog, GEM_COLOUR, gemName, itemName } from '../data/catalog';
 import { toPoe2dbUrl } from '../state/codes';
 import { gemGrade, isEmptyLoadout, SLOTS, type SlotId } from '../state/loadout';
@@ -8,6 +7,7 @@ import { themeFor } from '../theme';
 import { buildCard } from './card';
 import type { Ctx } from './context';
 import { focusWhenShown, h, svg, trapTab } from './dom';
+import { swingIn } from './fx';
 import { ICONS } from './icons';
 import { art, gemArt, gemBadge, gemTip, hideItemTip, paperDoll } from './loadout';
 import { classThumb, skillIcon } from './sprites';
@@ -47,7 +47,7 @@ export class BuildSheet {
     if (open) {
       this.render();
       void Catalog.load().then(() => this.isOpen && this.render());
-      gsap.fromTo(this.panel, { opacity: 0, y: 18, scale: 0.98 }, { opacity: 1, y: 0, scale: 1, duration: 0.45, ease: 'power3.out' });
+      swingIn(this.panel);
       focusWhenShown(() => this.panel.querySelector<HTMLButtonElement>('.sh-copy:not([disabled])') ?? this.panel);
     }
   }

@@ -1336,26 +1336,41 @@ kbd {
   border-radius: 16px;
   border: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(20, 22, 34, 0.72), rgba(10, 11, 18, 0.72));
+  /* its tilt, lift and arrival are Motion values (ui/fx.ts); inner layers stand off it in 3D */
+  transform-style: preserve-3d;
+  will-change: transform;
   transition:
-    transform 0.35s var(--ease),
     border-color 0.3s,
     box-shadow 0.35s,
     background 0.3s;
-  overflow: hidden;
 }
 
 .class-card::before {
   content: '';
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--c) 26%, transparent), transparent 68%);
   opacity: 0;
   transition: opacity 0.35s;
 }
 
+/* a soft light that follows the pointer across the card's face */
+.card-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--glare, 0);
+  background:
+    radial-gradient(circle at var(--gx, 50%) var(--gy, 20%), rgba(255, 246, 226, 0.2), transparent 46%),
+    radial-gradient(circle at var(--gx, 50%) var(--gy, 20%), color-mix(in srgb, var(--c) 34%, transparent), transparent 72%);
+  mix-blend-mode: screen;
+}
+
 .class-card:hover,
+.class-card:focus-visible,
 .class-card.current {
-  transform: translateY(-5px);
   border-color: color-mix(in srgb, var(--c) 60%, transparent);
   box-shadow:
     0 18px 40px rgba(0, 0, 0, 0.5),
@@ -1383,11 +1398,8 @@ kbd {
   font-family: var(--font-display);
   font-size: 34px;
   color: color-mix(in srgb, var(--c) 70%, #fff);
-  transition: transform 0.5s var(--ease);
-}
-
-.class-card:hover .art {
-  transform: scale(1.06);
+  /* stands off the card as it comes forward, and slides a little against the tilt */
+  transform: translateZ(calc(var(--glare, 0) * 34px)) translate(calc(var(--tx, 0) * 5px), calc(var(--ty, 0) * 5px)) scale(calc(1 + var(--glare, 0) * 0.04));
 }
 
 .class-card .art img {
@@ -1407,6 +1419,7 @@ kbd {
 
 .class-card .c-name {
   position: relative;
+  transform: translateZ(calc(var(--glare, 0) * 20px));
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 14.5px;
@@ -1455,15 +1468,17 @@ kbd {
   border-radius: 18px;
   border: 1px solid var(--line);
   background: linear-gradient(180deg, rgba(20, 22, 34, 0.76), rgba(10, 11, 18, 0.76));
+  position: relative;
+  transform-style: preserve-3d;
+  will-change: transform;
   transition:
-    transform 0.35s var(--ease),
     border-color 0.3s,
     box-shadow 0.35s;
 }
 
 .asc-card:hover,
+.asc-card:focus-visible,
 .asc-card.current {
-  transform: translateY(-6px);
   border-color: color-mix(in srgb, var(--c) 65%, transparent);
   box-shadow:
     0 22px 46px rgba(0, 0, 0, 0.55),
@@ -1480,6 +1495,11 @@ kbd {
     0 0 0 1px color-mix(in srgb, var(--c) 50%, transparent),
     0 8px 26px rgba(0, 0, 0, 0.6);
   overflow: hidden;
+  transform: translateZ(calc(var(--glare, 0) * 40px)) translate(calc(var(--tx, 0) * 6px), calc(var(--ty, 0) * 6px));
+}
+
+.asc-card .a-name {
+  transform: translateZ(calc(var(--glare, 0) * 22px));
 }
 
 .asc-card .art img {
@@ -4593,6 +4613,23 @@ button.cx-crumb:hover {
     box-shadow 0.25s;
 }
 
+/* an equipped piece is moved by Motion values (ui/fx.ts), so CSS must not ease its transform too */
+.slot.full {
+  transition: box-shadow 0.25s;
+  will-change: transform;
+}
+
+/* light crossing the face of an equipped piece, following the pointer */
+.slot.full::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--glare, 0);
+  background: radial-gradient(circle at var(--gx, 50%) var(--gy, 30%), rgba(255, 244, 222, 0.17), transparent 58%);
+  mix-blend-mode: screen;
+}
+
 /* corner ticks, like a frame */
 .slot-frame {
   position: absolute;
@@ -4678,6 +4715,12 @@ button.cx-crumb:hover {
 
 .slot:hover .slot-img {
   transform: scale(1.05);
+}
+
+/* the piece rides a little ahead of its tile as the tile tips: it reads as standing off it */
+.slot.full .slot-img {
+  transition: opacity 0.4s;
+  transform: translate(calc(var(--tx, 0) * 5px), calc(var(--ty, 0) * 5px)) scale(calc(1 + var(--glare, 0) * 0.07));
 }
 
 .slot-ghost.loaded {
@@ -5180,10 +5223,53 @@ button.cx-crumb:hover {
 }
 
 .ic-art {
+  position: relative;
   display: grid;
   place-items: center;
-  height: 170px;
-  background: radial-gradient(50% 60% at 50% 50%, color-mix(in srgb, var(--ic) 14%, transparent), transparent 75%);
+  height: 190px;
+  overflow: hidden;
+  /* the light on the plinth leans the way the pointer does (--tx, --ty come from ui/fx.ts) */
+  background:
+    radial-gradient(42% 52% at calc(50% + var(--tx, 0) * 9%) calc(46% + var(--ty, 0) * 8%), color-mix(in srgb, var(--ic) calc(15% + var(--glare, 0) * 10%), transparent), transparent 78%),
+    linear-gradient(180deg, transparent 55%, rgba(0, 0, 0, 0.35));
+}
+
+/* rays fanning out behind a unique, turning a little against the pointer: depth by parallax */
+.ic-rays {
+  position: absolute;
+  inset: -40%;
+  display: none;
+  background: repeating-conic-gradient(from 0deg at 50% 50%, color-mix(in srgb, var(--ic) 30%, transparent) 0deg 5deg, transparent 5deg 17deg, color-mix(in srgb, var(--ic) 16%, transparent) 17deg 20deg, transparent 20deg 36deg);
+  -webkit-mask-image: radial-gradient(closest-side, rgba(0, 0, 0, 0.8), transparent 62%);
+  mask-image: radial-gradient(closest-side, rgba(0, 0, 0, 0.8), transparent 62%);
+  opacity: calc(0.26 + var(--glare, 0) * 0.3);
+  transform: translate(calc(var(--tx, 0) * -10px), calc(var(--ty, 0) * -8px)) rotate(calc(var(--tx, 0) * 9deg));
+}
+
+.icard.unique .ic-rays {
+  display: block;
+}
+
+/* the shadow the object throws on the floor: it slides away from the light as the object tips */
+.ic-floor {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  width: 46%;
+  height: 16px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.75), transparent);
+  transform: translate(calc(-50% + var(--tx, 0) * -14px), calc(var(--ty, 0) * -3px)) scaleX(calc(1 - var(--glare, 0) * 0.12));
+  opacity: calc(0.85 - var(--glare, 0) * 0.25);
+}
+
+.ic-obj {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
 }
 
 .ic-img {
@@ -5195,7 +5281,9 @@ button.cx-crumb:hover {
   transition:
     opacity 0.4s,
     transform 0.5s var(--ease);
-  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.8));
+  /* lit from where the pointer is: a warm edge on that side, the deep shadow on the other */
+  filter: drop-shadow(calc(var(--tx, 0) * -10px) calc(12px + var(--ty, 0) * -8px) 18px rgba(0, 0, 0, 0.85)) drop-shadow(calc(var(--tx, 0) * 3px) calc(var(--ty, 0) * 3px) calc(var(--glare, 0) * 12px) color-mix(in srgb, var(--ic) calc(var(--glare, 0) * 55%), transparent))
+    brightness(calc(1 + var(--glare, 0) * 0.12));
 }
 
 .ic-img.loaded {
@@ -5358,7 +5446,20 @@ button.cx-crumb:hover {
     inset 0 0 0 1.5px color-mix(in srgb, var(--c) 75%, transparent),
     0 0 0 4px rgba(0, 0, 0, 0.45),
     0 0 0 5px color-mix(in srgb, var(--c) 30%, transparent),
-    0 0 34px color-mix(in srgb, var(--c) 40%, transparent);
+    0 0 calc(34px + var(--glare, 0) * 14px) color-mix(in srgb, var(--c) calc(40% + var(--glare, 0) * 22%), transparent);
+  will-change: transform;
+}
+
+/* a highlight sliding over the medallion as it turns, like light on a polished stone */
+.gc-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--glare, 0);
+  background: radial-gradient(circle at var(--gx, 35%) var(--gy, 25%), rgba(255, 255, 255, 0.34), transparent 52%);
+  mix-blend-mode: screen;
 }
 
 .gc-head > div {
@@ -6563,4 +6664,8 @@ button.lm-portrait:hover {
     flex-direction: column;
     gap: 2px;
   }
+}
+
+.picker:focus {
+  outline: none;
 }

@@ -72,11 +72,12 @@ struct Out {
   } else if (in.kind < 1.5) {
     // a crest that runs from the build toward the target
     let wave = 0.7 + 0.3 * sin(view.time * 4.2 - in.color.a);
-    a = exp(-d * d * 4.2) * view.route * wave * mix(0.1, 0.62, far);
+    a = exp(-d * d * 4.2) * view.route * wave * mix(0.035, 0.62, far);
   } else {
     let ring = exp(-pow((d - 0.56) * 6.0, 2.0));
     let breathe = 0.86 + 0.14 * sin(view.time * 2.4);
-    a = (exp(-d * d * 3.2) * 0.5 + ring * 0.34) * view.route * breathe * mix(0.22, 0.85, far);
+    // close in, the core would sit on the node's own art: only the ring outside it stays
+    a = (exp(-d * d * 3.2) * 0.5 * far + ring * 0.34) * view.route * breathe * mix(0.22, 0.85, far);
   }
   a = clamp(a * edge * view.fade, 0.0, 1.0);
   // premultiplied: the canvas is composited additively over the tree

@@ -6,6 +6,7 @@ import { themeFor } from '../theme';
 import type { Build } from '../state/build';
 import type { Ctx } from './context';
 import { h, svg, trapTab } from './dom';
+import { depth, still, swingIn, type Depth } from './fx';
 import { ICONS } from './icons';
 import { markup } from './markup';
 import { classThumb, skillIcon } from './sprites';
@@ -128,7 +129,6 @@ export function gemBadge(s: SkillGroup): HTMLElement | null {
 }
 
 /** Whether the reader asked for less motion: the window then fades in, without sliding or staggering. */
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** One floating tooltip for whatever piece of equipment the pointer rests on, as in the game. */
 let tip: HTMLElement | null = null;
@@ -337,6 +337,10 @@ export class LoadoutPanel {
   private typing = false;
   private portrait = '';
   private portraitFor = '';
+  /** Depth effects on what is drawn now; released on every redraw. */
+  private fx: Depth[] = [];
+  /** Which item the showcase last brought up, so only a new one turns in. */
+  private shown = '';
   private window = h('section', { class: 'lm', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Character loadout', tabindex: '-1' });
   private head = h('header', { class: 'lm-head' });
   private bar = h('div', { class: 'lm-bar' });
@@ -388,8 +392,7 @@ export class LoadoutPanel {
       this.el.classList.add('open');
       this.render(true);
       gsap.fromTo(this.el, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: 'power2.out' });
-      if (still()) gsap.set(this.window, { opacity: 1, y: 0, scale: 1 });
-      else gsap.fromTo(this.window, { opacity: 0, y: 18, scale: 0.975 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: 'power3.out' });
+      swingIn(this.window);
       this.window.focus({ preventScroll: true });
       if (!this.catalog)
         void Catalog.load().then((c) => {
@@ -398,6 +401,7 @@ export class LoadoutPanel {
         });
     } else {
       this.picking = null;
+      this.shown = '';
       hideItemTip();
       gsap.to(this.el, { opacity: 0, duration: 0.2, ease: 'power2.in', onComplete: () => !this.isOpen && this.el.classList.remove('open') });
     }
@@ -505,6 +509,8 @@ export class LoadoutPanel {
 
   private render(entering = false) {
     hideItemTip();
+    this.fx.forEach((f) => f.dispose());
+    this.fx = [];
     const { build } = this.ctx;
     const c = build.cls;
     const accent = themeFor(c?.name).accent;
@@ -535,9 +541,15 @@ export class LoadoutPanel {
       else this.window.style.removeProperty('--lm-art');
     }
 
-    if (entering) {
-      const tiles = this.stage.querySelectorAll('.slot, .glink, .lm-add, .lm-jewel');
-      if (!still()) gsap.fromTo(tiles, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out', stagger: 0.022, delay: 0.08 });
+    // equipped pieces have depth: they tip toward the pointer, and are dealt onto the doll as the
+    // window opens (the empty places simply fade up around them)
+    const worn = [...this.stage.querySelectorAll<HTMLElement>('.slot.full')];
+    const dealt = worn.map((el) => depth(el, { max: 8, lift: 3, perspective: 700 }));
+    this.fx.push(...dealt);
+    if (entering && !still()) {
+      const tiles = [...this.stage.querySelectorAll<HTMLElement>('.slot, .glink, .lm-add, .lm-jewel')];
+      gsap.fromTo(tiles.filter((t) => !worn.includes(t)), { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out', stagger: 0.022, delay: 0.08 });
+      dealt.forEach((f, i) => f.enter(0.16 + i * 0.07));
     }
   }
 
@@ -763,8 +775,8 @@ export class LoadoutPanel {
     const s = this.selected;
     if (s?.kind === 'slot') return [close, this.itemCard(this.ctx.build.loadout.gear[s.slot], SLOTS.find((x) => x.id === s.slot)!.label, s)];
     if (s?.kind === 'jewel') return [close, this.itemCard(this.ctx.build.loadout.jewels[s.id], 'Jewel', s)];
-    if (s?.kind === 'skill') return [close, this.gemCard(s.group)];
-    if (s?.kind === 'support') return [close, this.supportCard(s.group, s.index)];
+    if (s?.kind === 'skill') return [close, this.medal(this.gemCard(s.group), `gem:${s.group}`)];
+    if (s?.kind === 'support') return [close, this.medal(this.supportCard(s.group, s.index), `sup:${s.group}:${s.index}`)];
     if (this.tab === 'gear') return [this.gearOverview()];
     if (this.tab === 'skills') return [this.skillOverview()];
     return [this.stageNotes()];
@@ -920,6 +932,36 @@ export class LoadoutPanel {
   }
 
   /** An item as the game shows it: name and base, properties, requirements, then its modifiers. */
+  /**
+   * A gem's medallion turns like a coin toward the pointer, and swings round to face the reader
+   * when a different gem is brought up.
+   */
+  private medal(card: HTMLElement, key: string): HTMLElement {
+    const coin = card.querySelector<HTMLElement>('.gc-art');
+    const head = card.querySelector<HTMLElement>('.gc-head');
+    if (!coin || !head) return card;
+    const fx = depth(coin, { host: head, max: 24, lift: 2, perspective: 360 });
+    this.fx.push(fx);
+    if (key !== this.shown) fx.enter(0.04, 'turn');
+    this.shown = key;
+    return card;
+  }
+
+  /**
+   * The item on show: it stands off a lit plinth and turns toward the pointer, and swings round
+   * to face the reader when a different item is brought up (not on every redraw of the same one).
+   */
+  private showcase(img: HTMLElement | null, key: string): HTMLElement {
+    const obj = h('div', { class: 'ic-obj' }, img);
+    const box = h('div', { class: 'ic-art' }, h('i', { class: 'ic-rays', 'aria-hidden': 'true' }), h('i', { class: 'ic-floor', 'aria-hidden': 'true' }), obj);
+    if (!img) return box;
+    const fx = depth(obj, { host: box, max: 17, lift: 5, perspective: 620 });
+    this.fx.push(fx);
+    if (key !== this.shown) fx.enter(0.04, 'turn');
+    this.shown = key;
+    return box;
+  }
+
   private itemCard(it: GearItem | undefined, slotLabel: string, s: Selected): HTMLElement {
     const { build } = this.ctx;
     const cat = this.catalog;
@@ -968,7 +1010,7 @@ export class LoadoutPanel {
       'div',
       { class: `icard${u ? ' unique' : ''}` },
       h('div', { class: 'ic-head' }, h('b', null, itemName(it, item)), u?.b ? h('span', null, u.b) : h('span', null, item?.c ?? slotLabel)),
-      h('div', { class: 'ic-art' }, itemImage(item?.i ?? '', 'ic-img')),
+      this.showcase(itemImage(item?.i ?? '', 'ic-img'), `${target}:${it.kind}:${it.id}`),
       h(
         'div',
         { class: 'ic-body' },

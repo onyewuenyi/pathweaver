@@ -1,4 +1,5 @@
 import gsap from 'gsap';
+import { animate } from 'motion';
 import * as THREE from 'three';
 import { pairKey, type TreeEdge, type TreeModel, type TreeNode } from '../data/model';
 import type { Build, BuildEvent } from '../state/build';
@@ -145,16 +146,42 @@ export class TreeView {
     this.camera.flyTo(n.x, n.y, zoom, duration);
   }
 
-  /** Frame the region a class starts in. */
-  focusClass(duration = 1.6) {
+  /** Frame the region a class starts in. `swoop` gives the arrival depth: see {@link swoop}. */
+  focusClass(duration = 1.6, swoop = false) {
     const c = this.build.cls;
     const start = c ? this.model.nodes.get(c.startNode) : null;
     if (!start) return this.camera.fit(duration);
     this.camera.flyTo(start.x * 2.5, start.y * 2.5, Math.min(0.2, this.camera.fitZoom() * 4.2), duration);
+    if (swoop) this.swoop(duration);
   }
 
-  focusHub(duration = 1.4) {
-    this.camera.flyTo(0, 0, Math.min(0.42, (Math.min(this.camera.width, this.camera.height) / 3400)), duration);
+  /**
+   * A moment of depth as the camera arrives: the tree lies back like a chart on a table and
+   * stands up level as the move ends. The canvases are tipped in 3D for the length of the move
+   * only; nothing can be clicked while a tipped canvas would put it somewhere else.
+   */
+  private swoop(duration: number) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const layers = [this.stage.canvas, ...document.querySelectorAll<HTMLElement>('canvas.aura')];
+    this.stage.canvas.style.pointerEvents = 'none';
+    for (const el of layers) el.style.transformOrigin = '50% 62%';
+    // the eye sits in proportion to the screen, so the tipped canvas still covers it at any size
+    const eye = Math.round(window.innerHeight * 1.25);
+    // one value from tipped to level; written as a whole transform so it ends with none at all
+    void animate(1, 0, {
+      duration: duration * 0.96,
+      ease: [0.3, 0.72, 0.18, 1],
+      onUpdate: (k) => {
+        const t = `perspective(${eye}px) rotateX(${(28 * k).toFixed(3)}deg) scale(${(1 + 0.46 * k).toFixed(4)})`;
+        for (const el of layers) el.style.transform = t;
+      },
+    }).then(() => {
+      for (const el of layers) {
+        el.style.transform = '';
+        el.style.transformOrigin = '';
+      }
+      this.stage.canvas.style.pointerEvents = '';
+    });
   }
 
   // ------------------------------------------------------------------ build sync

@@ -49,7 +49,7 @@ export class Minimap {
       if (dragging && (e.movementX || e.movementY)) travel(e, false);
     });
     this.el.addEventListener('pointerup', () => (dragging = false));
-    ctx.build.on(() => (this.buildDirty = true));
+    ctx.build.on((e) => e.type !== 'loadout' && (this.buildDirty = true));
   }
 
   private toMap(x: number, y: number): [number, number] {

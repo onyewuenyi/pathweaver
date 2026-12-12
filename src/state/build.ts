@@ -1,5 +1,6 @@
 import type { Ascendancy, ClassInfo, TreeModel, TreeNode } from '../data/model';
 import type { RawOverride } from '../data/types';
+import { cloneLoadout, emptyLoadout, MAX_STAGES, packLoadout, QUEST_POINTS, unpackLoadout, type Loadout } from './loadout';
 
 export type Attr = 'str' | 'dex' | 'int';
 
@@ -9,6 +10,7 @@ export type BuildEvent =
   | { type: 'class'; prevClass: number; prevAsc: string | null }
   | { type: 'ascendancy'; prev: string | null }
   | { type: 'attr'; node: number }
+  | { type: 'loadout' }
   | { type: 'load' };
 
 interface Snapshot {
@@ -16,6 +18,7 @@ interface Snapshot {
   ascId: string | null;
   allocated: number[];
   attrs: [number, Attr][];
+  loadout: Loadout;
 }
 
 export interface NodeView {
@@ -42,6 +45,9 @@ export class Build {
   ascId: string | null = null;
   readonly allocated = new Set<number>();
   readonly attrChoice = new Map<number, Attr>();
+  /** Name, level, skills, gear and notes: shared in the same link as the tree. */
+  loadout: Loadout = emptyLoadout();
+  private lastLoadoutEdit = { key: '', at: 0 };
 
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
@@ -104,7 +110,9 @@ export class Build {
   pointsTotal() {
     let bonus = 0;
     for (const id of this.allocated) bonus += this.model.nodes.get(id)!.grantedPoints;
-    return { main: MAIN_POINTS + bonus, asc: ASC_POINTS };
+    // one point per level after the first, plus the campaign's quest rewards (123 at level 100)
+    const main = Math.min(MAIN_POINTS, this.loadout.level - 1 + QUEST_POINTS);
+    return { main: main + bonus, asc: ASC_POINTS };
   }
 
   // ---------- graph rules ----------
@@ -258,6 +266,7 @@ export class Build {
       ascId: this.ascId,
       allocated: [...this.allocated],
       attrs: [...this.attrChoice],
+      loadout: cloneLoadout(this.loadout),
     };
   }
 
@@ -276,6 +285,9 @@ export class Build {
     this.ascId = null;
     this.allocated.clear();
     this.attrChoice.clear();
+    // stages are trees of the old class
+    this.loadout.stages = [];
+    this.loadout.stage = 0;
     const c = this.cls;
     if (c && c.startNode >= 0) this.allocated.add(c.startNode);
     this.emit({ type: 'class', prevClass, prevAsc });
@@ -352,6 +364,19 @@ export class Build {
     return true;
   }
 
+  /**
+   * Change the loadout. Edits that share a `merge` key and follow each other closely (typing a
+   * name, say) make one undo step rather than one per keystroke.
+   */
+  updateLoadout(change: (l: Loadout) => void, merge = '') {
+    const now = performance.now();
+    const same = merge && this.lastLoadoutEdit.key === merge && now - this.lastLoadoutEdit.at < 1500;
+    if (!same) this.commit();
+    this.lastLoadoutEdit = { key: merge, at: now };
+    change(this.loadout);
+    this.emit({ type: 'loadout' });
+  }
+
   resetPoints() {
     if (!this.cls) return;
     this.commit();
@@ -390,13 +415,15 @@ export class Build {
     for (const a of s.allocated) this.allocated.add(a);
     this.attrChoice.clear();
     for (const [k, v] of s.attrs) this.attrChoice.set(k, v);
+    this.loadout = cloneLoadout(s.loadout);
+    this.lastLoadoutEdit = { key: '', at: 0 };
     this.emit({ type: 'load' });
   }
 
   // ---------- sharing ----------
 
-  encode(): string {
-    if (!this.cls) return '';
+  /** The allocated nodes (with attribute choices) as the share link's `n` value. */
+  nodesCode(): string {
     const ids = [...this.allocated].sort((a, b) => a - b);
     const bytes = new Uint8Array(ids.length * 3);
     ids.forEach((id, i) => {
@@ -407,10 +434,40 @@ export class Build {
     });
     let bin = '';
     for (const b of bytes) bin += String.fromCharCode(b);
-    const b64 = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  /** Replace the allocated nodes with a `n` value; false if it cannot be read. Emits nothing. */
+  private applyNodes(n: string): boolean {
+    let bytes: Uint8Array;
+    try {
+      const bin = atob(n.replace(/-/g, '+').replace(/_/g, '/'));
+      bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
+    } catch {
+      return false;
+    }
+    this.allocated.clear();
+    this.attrChoice.clear();
+    for (let i = 0; i + 2 < bytes.length; i += 3) {
+      const id = (bytes[i] << 8) | bytes[i + 1];
+      const node = this.model.nodes.get(id);
+      if (!node || (node.ascendancy && node.ascendancy !== this.ascId)) continue;
+      this.allocated.add(id);
+      const attr = (['', 'str', 'dex', 'int'] as const)[bytes[i + 2]];
+      if (attr) this.attrChoice.set(id, attr);
+    }
+    if (this.cls) this.allocated.add(this.cls.startNode);
+    if (this.asc) this.allocated.add(this.asc.startNode);
+    return true;
+  }
+
+  encode(): string {
+    if (!this.cls) return '';
     const p = new URLSearchParams({ c: String(this.classIndex) });
     if (this.ascId) p.set('a', this.ascId);
-    p.set('n', b64);
+    p.set('n', this.nodesCode());
+    const x = packLoadout(this.loadout);
+    if (x) p.set('x', x);
     return p.toString();
   }
 
@@ -430,30 +487,113 @@ export class Build {
     const c = Number(p.get('c'));
     if (!p.has('c') || !this.model.classes[c]) return false;
     const a = p.get('a');
-    const n = p.get('n') ?? '';
-    let bytes: Uint8Array;
-    try {
-      const bin = atob(n.replace(/-/g, '+').replace(/_/g, '/'));
-      bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
-    } catch {
-      return false;
-    }
+    const prev = { classIndex: this.classIndex, ascId: this.ascId };
     this.classIndex = c;
     this.ascId = a && this.model.ascendancies.get(a)?.classIndex === c ? a : null;
-    this.allocated.clear();
-    this.attrChoice.clear();
-    for (let i = 0; i + 2 < bytes.length; i += 3) {
-      const id = (bytes[i] << 8) | bytes[i + 1];
-      if (!this.model.nodes.has(id)) continue;
-      this.allocated.add(id);
-      const attr = (['', 'str', 'dex', 'int'] as const)[bytes[i + 2]];
-      if (attr) this.attrChoice.set(id, attr);
+    if (!this.applyNodes(p.get('n') ?? '')) {
+      Object.assign(this, prev);
+      return false;
     }
-    this.allocated.add(this.cls!.startNode);
-    if (this.asc) this.allocated.add(this.asc.startNode);
+    this.loadout = unpackLoadout(p.get('x'));
     this.undoStack.length = 0;
     this.redoStack.length = 0;
     if (!quiet) this.emit({ type: 'load' });
     return true;
+  }
+
+  // ---------- stages: several trees along the way
+
+  /** Make the tree a stage of a plan: the first call turns the one tree into two stages. */
+  addStage(): boolean {
+    const l = this.loadout;
+    if (!this.cls || l.stages.length >= MAX_STAGES) return false;
+    this.commit();
+    if (!l.stages.length) {
+      l.stages.push({ name: 'Stage 1', level: l.level, code: '', notes: '' });
+      l.stage = 0;
+    }
+    // the new stage starts as a copy of the one it follows, ready to grow from
+    l.stages[l.stage].code = this.nodesCode();
+    const at = l.stage + 1;
+    l.stages.splice(at, 0, { name: `Stage ${l.stages.length + 1}`, level: l.level, code: '', notes: '' });
+    l.stage = at;
+    this.emit({ type: 'loadout' });
+    return true;
+  }
+
+  switchStage(i: number) {
+    const l = this.loadout;
+    if (i === l.stage || !l.stages[i]) return;
+    this.commit();
+    l.stages[l.stage] = { ...l.stages[l.stage], level: l.level, code: this.nodesCode() };
+    this.applyNodes(l.stages[i].code);
+    l.stage = i;
+    l.level = l.stages[i].level;
+    l.stages[i].code = '';
+    this.emit({ type: 'load' });
+  }
+
+  removeStage(i: number) {
+    const l = this.loadout;
+    if (!l.stages[i]) return;
+    this.commit();
+    if (i === l.stage) {
+      // show the stage next to it instead
+      const next = i > 0 ? i - 1 : 1;
+      if (l.stages[next]) {
+        this.applyNodes(l.stages[next].code);
+        l.level = l.stages[next].level;
+        l.stages[next].code = '';
+      }
+      l.stage = next > i ? i : next;
+    } else if (i < l.stage) l.stage--;
+    l.stages.splice(i, 1);
+    // one stage left is just a tree again
+    if (l.stages.length === 1) {
+      l.stages = [];
+      l.stage = 0;
+    }
+    this.emit({ type: 'load' });
+  }
+
+  renameStage(i: number, name: string) {
+    const st = this.loadout.stages[i];
+    if (!st || st.name === name) return;
+    this.updateLoadout((l) => (l.stages[i].name = name.slice(0, 30)), `stage-name:${i}`);
+  }
+
+  /** A tree-only share code for one stage, for comparing it with the tree on screen. */
+  stageCode(i: number): string {
+    const l = this.loadout;
+    const p = new URLSearchParams({ c: String(this.classIndex) });
+    if (this.ascId) p.set('a', this.ascId);
+    p.set('n', i === l.stage || !l.stages[i] ? this.nodesCode() : l.stages[i].code);
+    return p.toString();
+  }
+
+  /** The nodes a stage holds (the live tree for the active one). */
+  stageNodes(i: number): Set<number> {
+    const l = this.loadout;
+    if (i === l.stage || !l.stages[i]) return new Set(this.allocated);
+    const probe = new Build(this.model);
+    probe.classIndex = this.classIndex;
+    probe.ascId = this.ascId;
+    probe.applyNodes(l.stages[i].code);
+    return probe.allocated;
+  }
+
+  /** Points each stage spends, for the stage strip. */
+  stagePoints(i: number): number {
+    const l = this.loadout;
+    if (i === l.stage) {
+      const u = this.pointsUsed();
+      return u.main + u.asc;
+    }
+    const probe = new Build(this.model);
+    probe.classIndex = this.classIndex;
+    probe.ascId = this.ascId;
+    probe.applyNodes(l.stages[i]?.code ?? '');
+    const u = probe.pointsUsed();
+    return u.main + u.asc;
   }
 }

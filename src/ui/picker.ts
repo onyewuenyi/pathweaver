@@ -1,7 +1,7 @@
 import type { ClassInfo } from '../data/model';
 import { themeFor } from '../theme';
 import type { Ctx } from './context';
-import { h, svg } from './dom';
+import { focusWhenShown, h, svg, trapTab } from './dom';
 import { ICONS } from './icons';
 import { thumbImg } from './sprites';
 
@@ -25,6 +25,7 @@ export class ClassPicker {
       if (e.target === this.el && ctx.build.cls) this.close();
     });
     ctx.root.append(this.el);
+    trapTab(this.el, () => this.isOpen);
   }
 
   open(step: 'class' | 'asc' = 'class') {
@@ -34,6 +35,8 @@ export class ClassPicker {
     if (step === 'asc' && this.ctx.build.cls?.ascendancies.length) this.renderAscendancies(this.ctx.build.cls);
     else this.renderClasses();
     this.el.classList.add('open');
+    // start on the current class (or the first card), so the keyboard begins inside the picker
+    focusWhenShown(() => this.inner.querySelector<HTMLElement>('.current') ?? this.inner.querySelector<HTMLElement>('.class-card, .asc-card, button'));
   }
 
   close() {
@@ -60,6 +63,7 @@ export class ClassPicker {
           'button',
           {
             class: `class-card${build.classIndex === c.index ? ' current' : ''}`,
+            'aria-label': `${c.name}${build.classIndex === c.index ? ' (current)' : ''}: ${c.ascendancies.length ? `ascendancies ${c.ascendancies.map((a) => a.name).join(', ')}` : 'no ascendancies yet'}`,
             '--c': theme.accent,
             '--i': i,
             onclick: () => this.chooseClass(c),
@@ -119,6 +123,7 @@ export class ClassPicker {
           'button',
           {
             class: `asc-card${build.ascId === a.id ? ' current' : ''}`,
+            'aria-label': `${a.name}${build.ascId === a.id ? ' (current)' : ''}`,
             '--c': a.colour,
             '--i': i * 2,
             onclick: () => {

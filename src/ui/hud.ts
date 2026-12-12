@@ -6,6 +6,10 @@ import { ICONS } from './icons';
 import type { ClassPicker } from './picker';
 import { Builds } from './builds';
 import { Search } from './search';
+import { LoadoutPanel } from './loadout';
+import { BuildSheet } from './sheet';
+import { StageStrip } from './stages';
+import { Compare } from './compare';
 import { classThumb } from './sprites';
 import type { Summary } from './summary';
 
@@ -31,6 +35,12 @@ export class Hud {
   private panelBtn: HTMLButtonElement;
   private buildsBtn!: HTMLButtonElement;
   readonly builds!: Builds;
+  readonly loadout: LoadoutPanel;
+  readonly sheet: BuildSheet;
+  readonly stages: StageStrip;
+  readonly compare: Compare;
+  private refundBtn: HTMLButtonElement;
+  private loadoutBtn: HTMLButtonElement;
   private help: HTMLElement;
   private hint: HTMLElement | null = null;
   private toasts = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
@@ -46,6 +56,23 @@ export class Hud {
     chev.classList.add('chev');
     chip.append(chev);
 
+    this.loadout = new LoadoutPanel(ctx);
+    this.sheet = new BuildSheet(ctx);
+    this.stages = new StageStrip(ctx);
+    this.stages.onClearHighlight = () => this.search.reapply();
+    this.compare = new Compare(ctx);
+    this.compare.onClearHighlight = () => this.search.reapply();
+    this.stages.onCompare = (name, code) => this.compare.open(name, code, 'this stage');
+    this.loadoutBtn = h('button', { class: 'loadout-btn glass', 'data-tip': 'Equipment, skills and notes  L', 'aria-label': 'Open the loadout: equipment, skills and notes', onclick: () => this.loadout.toggle() }, svg(ICONS.gem), h('span', null, 'Loadout'));
+    this.loadout.onShare = () => this.sheet.toggle(true);
+    this.sheet.onEditLoadout = (tab) => this.loadout.show(tab ?? 'gear');
+    this.sheet.onOpenSlot = (slot) => this.loadout.openSlot(slot);
+    this.loadout.onToggle = (open) => this.loadoutBtn.classList.toggle('on', open);
+    this.loadout.onCopyText = () => void this.sheet.copyText();
+    this.loadout.onSaveImage = () => void this.sheet.saveImage();
+    this.loadout.onChooseClass = () => this.picker.open('class');
+    this.refundBtn = h('button', { class: 'refund-all', 'data-tip': 'Refund every passive and ascendancy point', 'aria-label': 'Refund all points', onclick: () => this.refundAll() }, svg(ICONS.reset), h('span', null, 'Refund all'));
+
     this.undoBtn = iconBtn(ICONS.undo, `Undo  ${mod} Z`, () => build.undo());
     this.redoBtn = iconBtn(ICONS.redo, `Redo  ${mod} ⇧ Z`, () => build.redo(), 'hide-sm');
     this.panelBtn = iconBtn(ICONS.panel, 'Build summary  S', () => summary.toggle(), 'tip-left');
@@ -53,13 +80,13 @@ export class Hud {
     this.buildsBtn = iconBtn(ICONS.bookmark, 'Saved builds  B', () => this.builds.toggle(), 'tip-left');
     this.buildsBtn.dataset.buildsToggle = '';
     this.builds.onToggle = (open) => this.buildsBtn.classList.toggle('on', open);
+    this.builds.onCompare = (name, code) => this.compare.open(name, code);
     const actions = h(
       'div',
       { class: 'actions glass' },
       this.undoBtn,
       this.redoBtn,
-      iconBtn(ICONS.reset, 'Reset points', () => this.reset(), 'hide-sm'),
-      iconBtn(ICONS.link, 'Copy share link', () => this.share()),
+      iconBtn(ICONS.share, 'Share this build', () => this.sheet.toggle()),
       this.buildsBtn,
       this.panelBtn,
     );
@@ -67,9 +94,9 @@ export class Hud {
     this.topbar = h(
       'header',
       { class: 'topbar hidden' },
-      h('div', { class: 'cluster left' }, brand, chip),
+      h('div', { class: 'cluster left' }, brand, chip, this.loadoutBtn),
       this.search.el,
-      h('div', { class: 'cluster right' }, h('button', { class: 'points glass', title: 'Build summary  S', 'aria-label': 'Open the build summary', onclick: () => summary.toggle() }, this.ptMain.el, this.ptAsc.el), actions),
+      h('div', { class: 'cluster right' }, h('div', { class: 'points-wrap glass' }, h('button', { class: 'points', title: 'Build summary  S', 'aria-label': 'Open the build summary', onclick: () => summary.toggle() }, this.ptMain.el, this.ptAsc.el), this.refundBtn), actions),
     );
 
     this.help = h(
@@ -93,8 +120,10 @@ export class Hud {
             [['F'], 'Fit the whole tree'],
             [['H'], 'Return to your start'],
             [['S'], 'Build summary'],
-            [['B'], 'Saved builds'],
+            [['B'], 'Saved builds  ·  ⇄ compares one with the tree on screen'],
             [['C'], 'Change class'],
+            [['L'], 'Loadout: equipment, skills, notes  ·  ←→↑↓ move between slots, Esc steps back'],
+            [['[', ']'], 'Previous or next stage  ·  rest on a stage to see what it adds'],
           ] as [string[], string][]
         ).flatMap(([keys, text]) => [h('dt', null, keys.map((k) => h('kbd', null, k))), h('dd', null, text)]),
       ),
@@ -143,7 +172,7 @@ export class Hud {
     const total = h('small');
     const bar = h('i');
     const el = h('div', { class: `pt ${cls}` }, h('div', { class: 'pt-label' }, label), h('div', { class: 'pt-value' }, value, total), h('div', { class: 'pt-bar' }, bar));
-    return { el, value, total, bar, shown: -1 };
+    return { el, value, total, bar, shown: -1, tween: null as gsap.core.Tween | null };
   }
 
   private setPoint(p: ReturnType<Hud['point']>, used: number, total: number, bump: boolean) {
@@ -153,8 +182,9 @@ export class Hud {
     if (p.shown === used) return;
     const from = { v: p.shown < 0 ? used : p.shown };
     p.shown = used;
-    gsap.killTweensOf(from);
-    gsap.to(from, { v: used, duration: bump ? 0.5 : 0, ease: 'power2.out', onUpdate: () => (p.value.textContent = String(Math.round(from.v))) });
+    // a count still rolling from an earlier change must not land on top of this one
+    p.tween?.kill();
+    p.tween = bump ? gsap.to(from, { v: used, duration: 0.5, ease: 'power2.out', onUpdate: () => (p.value.textContent = String(Math.round(from.v))) }) : null;
     if (!bump) p.value.textContent = String(used);
     if (bump) {
       p.el.classList.remove('bump');
@@ -185,28 +215,22 @@ export class Hud {
     this.setPoint(this.ptMain, used.main, total.main, bump);
     this.setPoint(this.ptAsc, used.asc, total.asc, bump);
     this.ptAsc.el.style.opacity = build.asc ? '1' : '0.45';
+    this.refundBtn.disabled = used.main + used.asc === 0;
+    this.ptMain.el.title = `Level ${build.loadout.level}: ${total.main} passive points to spend`;
     this.undoBtn.disabled = !build.canUndo;
     this.redoBtn.disabled = !build.canRedo;
   }
 
   // ---------------------------------------------------------------- actions
 
-  private reset() {
+  /** Take back every passive and ascendancy point in one step; skills, gear and notes stay. */
+  refundAll() {
     const { build } = this.ctx;
     const used = build.pointsUsed();
-    if (!build.cls || used.main + used.asc === 0) return this.toast('Nothing to reset');
+    const n = used.main + used.asc;
+    if (!build.cls || n === 0) return this.toast('No points to refund');
     build.resetPoints();
-    this.toast('Points reset', { label: 'Undo', run: () => build.undo() });
-  }
-
-  private async share() {
-    if (!this.ctx.build.cls) return this.toast('Choose a class first');
-    try {
-      await navigator.clipboard.writeText(location.href);
-      this.toast('Share link copied to clipboard');
-    } catch {
-      this.toast('Copy the address bar to share this build');
-    }
+    this.toast(`Refunded all ${n} point${n === 1 ? '' : 's'}`, { label: 'Undo', run: () => build.undo(), hold: 8 });
   }
 
   toast(message: string, action?: { label: string; run: () => void; hold?: number }) {
@@ -275,7 +299,10 @@ export class Hud {
         return;
       }
       if (e.key === 'Escape') {
-        if (this.builds.isOpen) this.builds.toggle(false);
+        if (this.sheet.isOpen) this.sheet.toggle(false);
+        else if (this.loadout.isOpen) this.loadout.escape();
+        else if (this.compare.isOpen && !typing) this.compare.close();
+        else if (this.builds.isOpen) this.builds.toggle(false);
         else if (this.picker.isOpen && build.cls) this.picker.close();
         else if (this.help.classList.contains('open')) this.help.classList.remove('open');
         else if (!typing) this.search.clear();
@@ -308,6 +335,16 @@ export class Hud {
         case 'c':
         case 'C':
           this.picker.open('class');
+          break;
+        case 'l':
+        case 'L':
+          this.loadout.toggle();
+          break;
+        case '[':
+          this.stages.step(-1);
+          break;
+        case ']':
+          this.stages.step(1);
           break;
         case '?':
           this.help.classList.toggle('open');

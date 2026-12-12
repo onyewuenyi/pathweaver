@@ -4,6 +4,7 @@ import { pairKey, type TreeEdge, type TreeModel, type TreeNode } from '../data/m
 import type { Build, BuildEvent } from '../state/build';
 import { themeFor } from '../theme';
 import { loadAtlas } from './atlas';
+import type { Aether } from './aether';
 import type { Aura } from './aura';
 import { Background } from './background';
 import { Camera } from './camera';
@@ -48,6 +49,7 @@ export class TreeView {
   readonly labels: LabelLayer;
   /** Optional WebGPU glow layer; absent where WebGPU is. */
   private aura: Aura | null = null;
+  private aether: Aether | null = null;
 
   private grid = new Map<number, TreeNode[]>();
   private previewNodes: TreeNode[] = [];
@@ -117,6 +119,11 @@ export class TreeView {
     this.edges.flush();
     this.sparks.flush();
     this.labels.update(dt, this.camera, this.stage.renderer, { pinned: this.pinned, hovered: this.hovered, path: this.previewNodes, matches: this.search }, (pad) => this.nodesInView(pad));
+    if (this.aether) {
+      this.aether.setPointer(this.dragging ? null : this.pointer);
+      const mix = this.aether.render(this.camera, this.stage.width, this.stage.height, shared.uDpr.value, now(), dt);
+      this.bg.setAether(mix > 0 ? this.aether.texture : null, mix);
+    }
     this.stage.render();
     this.aura?.render(this.camera, this.stage.width, this.stage.height, shared.uDpr.value, now());
     this.onFrame();
@@ -153,6 +160,7 @@ export class TreeView {
   // ------------------------------------------------------------------ build sync
 
   private onBuild(e: BuildEvent) {
+    if (e.type === 'loadout') return; // skills, gear and notes leave the tree as it is
     if (e.type === 'allocate') this.cascadeAllocate(e.nodes);
     else if (e.type === 'deallocate') this.cascadeRefund(e.nodes);
     else if (e.type === 'attr') this.syncIcons();
@@ -174,6 +182,8 @@ export class TreeView {
     const { a, b: tb } = this.bg.tints;
     gsap.to(a, { r: theme.tintA[0], g: theme.tintA[1], b: theme.tintA[2], duration: d, ease: 'power2.out', overwrite: true });
     gsap.to(tb, { r: theme.tintB[0], g: theme.tintB[1], b: theme.tintB[2], duration: d, ease: 'power2.out', overwrite: true });
+    this.aether?.setTheme(theme, d);
+    this.aether?.setPoints(this.spent(), animate);
     this.nodes.setAccent(new THREE.Color(theme.accent));
     const start = b.cls ? this.model.nodes.get(b.cls.startNode) : null;
     void this.hub.show(b.cls?.name ?? null, b.asc?.artIndex ?? 0, start ? Math.atan2(start.y, start.x) : null, !!b.asc);
@@ -185,6 +195,7 @@ export class TreeView {
     const { a, b } = this.bg.tints;
     gsap.to(a, { r: theme.tintA[0], g: theme.tintA[1], b: theme.tintA[2], duration: 0.9, ease: 'power2.out', overwrite: true });
     gsap.to(b, { r: theme.tintB[0], g: theme.tintB[1], b: theme.tintB[2], duration: 0.9, ease: 'power2.out', overwrite: true });
+    this.aether?.setTheme(theme, 0.9);
   }
 
   private syncIcons() {
@@ -305,6 +316,7 @@ export class TreeView {
       const big = n.kind === 'keystone' ? 3 : n.kind === 'notable' || n.kind === 'jewel' ? 2 : 1;
       this.sparks.burst(n.x, n.y, 5 + big * 7, 190 + big * 120, n.radius * (0.1 + big * 0.02), 0.5 + big * 0.2, nodeAt.get(id));
     }
+    this.stir(path, nodeAt, 1);
   }
 
   private cascadeRefund(lost: number[]) {
@@ -318,9 +330,42 @@ export class TreeView {
       const n = this.model.nodes.get(id)!;
       this.sparks.burst(n.x, n.y, 6, 150, n.radius * 0.1, -1, nodeAt.get(id));
     }
+    this.stir(lost, nodeAt, -1);
+  }
+
+  /**
+   * Tell the living background where points were just spent (sign 1) or refunded (-1). It can run
+   * only a handful of bursts at once, so a long path sends its last node and its biggest ones.
+   */
+  private stir(ids: number[], nodeAt: Map<number, number>, sign: 1 | -1) {
+    const aether = this.aether;
+    if (!aether || !ids.length) return;
+    const weight = (id: number) => {
+      const kind = this.model.nodes.get(id)!.kind;
+      return kind === 'keystone' ? 1.5 : kind === 'notable' || kind === 'jewel' ? 1.05 : 0.55;
+    };
+    const end = ids[ids.length - 1];
+    const rest = ids.filter((id) => id !== end && weight(id) > 0.6).sort((a, b) => weight(b) - weight(a)).slice(0, 3);
+    for (const id of [...rest, end]) {
+      const n = this.model.nodes.get(id)!;
+      aether.burst(n.x, n.y, sign * Math.max(weight(id), id === end ? 0.75 : 0), nodeAt.get(id) ?? now());
+    }
+    aether.setPoints(this.spent(), true);
   }
 
   // ------------------------------------------------------------------ search
+
+  private spent() {
+    const used = this.build.pointsUsed();
+    return used.main + used.asc;
+  }
+
+  /** Attach the living background once it has started, and bring it up to date. */
+  setAether(aether: Aether) {
+    this.aether = aether;
+    aether.setTheme(themeFor(this.build.cls?.name), 0);
+    aether.setPoints(this.spent(), false);
+  }
 
   /** Attach the glow layer once it has started, and bring it up to date. */
   setAura(aura: Aura) {

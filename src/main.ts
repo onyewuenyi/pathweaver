@@ -6,6 +6,7 @@ import { Codex } from './data/glossary';
 import { loadModel } from './data/model';
 import { TreeView } from './gfx/treeView';
 import { Build, type Attr } from './state/build';
+import { isEmptyLoadout, SLOTS, type SlotId } from './state/loadout';
 import type { Ctx } from './ui/context';
 import { Hud } from './ui/hud';
 import { Inspector } from './ui/inspector';
@@ -26,7 +27,9 @@ async function boot() {
   const [model, codex] = await Promise.all([loadModel(), Codex.load(), loadSkillSheet()]);
   const build = new Build(model);
   const view = await TreeView.create(canvas, model, build);
-  // Optional extra: a WebGPU glow layer. Loaded on its own so browsers without WebGPU never fetch it.
+  // Optional extra drawn with WebGPU: a glow layer over the tree, loaded on its own so browsers
+  // without WebGPU never fetch it. (The background behind the tree is deliberately quiet and is
+  // drawn in background.ts; the moving WebGPU mist in gfx/aether.ts is no longer loaded.)
   if ('gpu' in navigator) {
     void import('./gfx/aura')
       .then(({ Aura }) => Aura.create(canvas))
@@ -133,12 +136,19 @@ async function boot() {
     if (code) localStorage.setItem(STORE_KEY, code);
     // tabs, bookmarks and history entries should say which build they hold
     const used = build.pointsUsed();
-    const who = build.cls ? [build.asc?.name ?? build.cls.name, `${used.main + used.asc} pts`].join(' · ') : '';
+    const who = build.cls ? [build.loadout.name || build.asc?.name || build.cls.name, `${used.main + used.asc} pts`].join(' · ') : '';
     document.title = who ? `${who} — Pathweaver` : TITLE;
   };
   // A shared link replaces what this browser was holding. Find out before it is overwritten,
   // so the build that was being worked on can be kept and offered back.
   const mine = localStorage.getItem(STORE_KEY) ?? '';
+  // A link can point at one piece of equipment (&i=helmet): it opens the loadout on that item.
+  // Read it now: saving the build rewrites the address without it.
+  const itemOf = (hash: string): SlotId | null => {
+    const id = new URLSearchParams(hash.replace(/^#/, '')).get('i');
+    return SLOTS.some((x) => x.id === id) ? (id as SlotId) : null;
+  };
+  const linkedItem = itemOf(location.hash);
   const fromLink = location.hash.length > 1 && build.decode(location.hash);
   const restored = fromLink || build.decode(mine);
   const replaced = fromLink && mine !== build.encode() && hud.builds.stash(mine) ? mine : '';
@@ -147,14 +157,17 @@ async function boot() {
   window.addEventListener('hashchange', () => {
     if (location.hash.slice(1) === build.encode()) return;
     // a link pasted into this tab: load it so that Undo brings the old build back
+    const item = itemOf(location.hash);
     if (build.load(location.hash)) {
       view.focusClass(1.3);
+      if (item && build.loadout.gear[item]) hud!.loadout.openSlot(item);
+      else if (!isEmptyLoadout(build.loadout)) hud!.sheet.toggle(true);
       ctx.toast('Opened a shared build', { label: 'Undo', run: () => build.undo() });
     }
   });
 
   // ---- go
-  (window as unknown as Record<string, unknown>).__app = { model, build, view, picker: pick, summary, hud, codex, inspector: card };
+  (window as unknown as Record<string, unknown>).__app = { model, build, view, picker: pick, summary, hud, codex, inspector: card, loadout: hud.loadout, sheet: hud.sheet };
   let last = performance.now();
   const loop = (t: number) => {
     view.frame((t - last) / 1000);
@@ -171,6 +184,9 @@ async function boot() {
       hud!.reveal();
       view.focusClass(2);
     });
+    // a link that carries a loadout opens on the build sheet: that is what was shared
+    if (fromLink && linkedItem && build.loadout.gear[linkedItem]) gsap.delayedCall(2.6, () => hud!.loadout.openSlot(linkedItem));
+    else if (fromLink && !isEmptyLoadout(build.loadout)) gsap.delayedCall(2.6, () => hud!.sheet.toggle(true));
     if (replaced) {
       gsap.delayedCall(3.2, () =>
         ctx.toast('Opened a shared build · yours is in Saved builds', {

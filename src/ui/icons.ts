@@ -20,5 +20,12 @@ export const ICONS = {
   close: s('<path d="M6 6l12 12M18 6 6 18"/>'),
   bookmark: s('<path d="M7 3.500h10a1 1 0 0 1 1 1V21l-6-4.200L6 21V4.500a1 1 0 0 1 1-1z"/>'),
   swap: s('<path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/>'),
+  gem: s('<path d="M6 3h12l3 6-9 12L3 9z"/><path d="M3 9h18M9 3l3 18M15 3l-3 18"/>'),
+  share: s('<path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>'),
+  text: s('<path d="M5 6h14M5 10h14M5 14h9M5 18h6"/>'),
+  image: s('<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>'),
+  edit: s('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>'),
+  up: s('<path d="m18 15-6-6-6 6"/>'),
+  down: s('<path d="m6 9 6 6 6-6"/>'),
   spark: s('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.500 15.5 18 18M18 6l-2.5 2.5M8.500 15.5 6 18"/>'),
 };

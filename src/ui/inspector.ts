@@ -8,6 +8,7 @@ import { h, svg } from './dom';
 import { ICONS } from './icons';
 import { markup } from './markup';
 import { skillIcon } from './sprites';
+import { Catalog, itemName, type UniqueItem } from '../data/catalog';
 import { kindLabel } from './tooltip';
 
 type Mode = 'open' | 'forward' | 'back' | 'swap' | 'refresh';
@@ -149,8 +150,14 @@ export class Inspector {
       true,
     );
 
-    ctx.build.on(() => {
+    ctx.build.on((e) => {
       if (!this.isOpen) return;
+      if (e.type === 'loadout') {
+        // only a jewel socket's card shows loadout data (the jewel in it)
+        const top = this.stack[this.stack.length - 1].target;
+        if (top.type === 'node' && top.node.kind === 'jewel') this.show('refresh');
+        return;
+      }
       // a class or ascendancy change can remove the very node this card is about
       if (this.stack.some((f) => f.target.type === 'node' && !ctx.build.isAvailable(f.target.node))) this.close();
       else this.show('refresh');
@@ -431,7 +438,7 @@ export class Inspector {
     const cam = this.ctx.view.camera;
     const right = cam.width - cam.inset.right; // stays clear of the summary drawer
     // below the top bar, which wraps onto a second row on narrow windows
-    return { x: side === 'left' ? EDGE : Math.max(EDGE, right - w - EDGE), y: cam.width <= 760 ? 124 : 72 };
+    return { x: side === 'left' ? EDGE + cam.inset.left : Math.max(EDGE, right - w - EDGE), y: cam.width <= 760 ? 124 : 72 };
   }
 
   /**
@@ -624,7 +631,24 @@ export class Inspector {
         ),
       );
     }
-    if (n.kind === 'jewel') body.push(h('div', { class: 'cx-stat' }, 'Holds a jewel that can alter passives around it.'));
+    if (n.kind === 'jewel') {
+      const it = build.loadout.jewels[n.id];
+      if (it && allocated) {
+        const cat = Catalog.peek();
+        if (!cat) void Catalog.load().then((c) => c && this.isOpen && this.show('refresh'));
+        const item = cat?.item(it.kind, it.id);
+        const u = it.kind === 'unique' ? (item as UniqueItem | undefined) : undefined;
+        const mods = [...(u?.im ?? []), ...(u?.m ?? []), ...it.mods.filter((m) => m.trim())];
+        body.push(
+          this.section(
+            'Socketed',
+            'set in Loadout · Equipment',
+            h('div', { class: `cx-jewel${it.kind === 'unique' ? ' unique' : ''}` }, itemName(it, item)),
+            ...mods.map((m) => h('div', { class: 'cx-stat' }, markup(m, this.ctx.codex))),
+          ),
+        );
+      } else body.push(h('div', { class: 'cx-stat' }, allocated ? 'Empty. Choose a jewel for it in Loadout · Equipment (L).' : 'Holds a jewel that can alter passives around it.'));
+    }
     if (isRoot) body.push(h('div', { class: 'cx-stat' }, n.kind === 'classStart' ? 'Where your path begins.' : 'The root of your ascendancy.'));
     if (n.flavour.length) body.push(h('div', { class: 'cx-flavour' }, n.flavour.join('\n')));
     if (!body.length) body.push(h('div', { class: 'cx-stat muted' }, 'This passive has no listed effect.'));

@@ -1,5 +1,6 @@
 import gsap from 'gsap';
 import { Build } from '../state/build';
+import { importCode } from '../state/codes';
 import type { Ctx } from './context';
 import { h, svg } from './dom';
 import { ICONS } from './icons';
@@ -33,10 +34,13 @@ export class Builds {
   readonly el: HTMLElement;
   isOpen = false;
   onToggle: (open: boolean) => void = () => {};
+  /** Compare a saved build with the one on screen. */
+  onCompare: (name: string, code: string) => void = () => {};
   private list: Saved[] = [];
   private input = h('input', { class: 'bd-name', type: 'text', maxlength: '40', spellcheck: 'false', 'aria-label': 'Name for this build' });
   private saveBtn = h('button', { class: 'bd-save', onclick: () => this.save() }, 'Save');
   private rows = h('div', { class: 'bd-list' });
+  private importIn = h('input', { class: 'bd-import-in', type: 'text', spellcheck: 'false', placeholder: 'Paste a Pathweaver or poe2db link', 'aria-label': 'Link to import' });
 
   constructor(private ctx: Ctx) {
     this.el = h(
@@ -45,7 +49,14 @@ export class Builds {
       h('h3', null, 'Saved builds'),
       h('div', { class: 'bd-new' }, this.input, this.saveBtn),
       this.rows,
+      h('div', { class: 'bd-import' }, h('h4', null, 'Import'), h('div', { class: 'bd-new' }, this.importIn, h('button', { class: 'bd-open', onclick: () => this.importLink() }, 'Open'))),
     );
+    this.importIn.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') this.importLink();
+      if (e.key === 'Escape') this.toggle(false);
+    });
+    this.importIn.addEventListener('paste', () => setTimeout(() => this.importLink(true), 0));
     ctx.root.append(this.el);
     try {
       const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]');
@@ -115,7 +126,7 @@ export class Builds {
   private suggestion(): string {
     const { build } = this.ctx;
     if (!build.cls) return '';
-    const base = build.asc?.name ?? build.cls.name;
+    const base = build.loadout.name || build.asc?.name || build.cls.name;
     let name = base;
     for (let i = 2; this.list.some((b) => b.name.toLowerCase() === name.toLowerCase()); i++) name = `${base} ${i}`;
     return name;
@@ -170,6 +181,24 @@ export class Builds {
     });
   }
 
+  /** Open a pasted link: a Pathweaver build, or a poe2db tree (which keeps the current loadout). */
+  private importLink(quiet = false) {
+    const { build, model, view } = this.ctx;
+    const text = this.importIn.value;
+    const got = importCode(model, text, build.loadout);
+    if (!got) {
+      if (!quiet && text.trim()) this.ctx.toast('That link has no build Pathweaver can read');
+      return;
+    }
+    if (!build.load(got.code)) return this.ctx.toast('That build could not be read');
+    this.importIn.value = '';
+    this.toggle(false);
+    view.focusClass(1.3);
+    const used = build.pointsUsed();
+    const what = got.source === 'poe2db' ? `poe2db tree · ${used.main + used.asc} points` : 'shared build';
+    this.ctx.toast(`Opened a ${what}`, { label: 'Undo', run: () => build.undo() });
+  }
+
   private load(b: Saved) {
     const { build, view } = this.ctx;
     if (b.code === build.encode()) return this.toggle(false);
@@ -208,6 +237,9 @@ export class Builds {
         const on = b.code === now;
         const del = h('button', { class: 'bd-del', 'aria-label': `Delete ${b.name}`, title: 'Delete', onclick: () => this.remove(b) });
         del.append(svg(ICONS.close));
+        const cmp = on
+          ? null
+          : h('button', { class: 'bd-cmp', 'aria-label': `Compare ${b.name} with this build`, title: 'Compare with the build on screen', onclick: () => (this.toggle(false), this.onCompare(b.name, b.code)) }, svg(ICONS.swap));
         return h(
           'div',
           { class: `bd-row${on ? ' on' : ''}` },
@@ -217,7 +249,7 @@ export class Builds {
             h('b', null, b.name),
             h('span', null, [b.asc ? `${b.cls} · ${b.asc}` : b.cls, `${b.points} point${b.points === 1 ? '' : 's'}`, on ? 'on the tree now' : ago(b.at)].join(' · ')),
           ),
-          del,
+          h('div', { class: 'bd-tools' }, cmp, del),
         );
       }),
     );

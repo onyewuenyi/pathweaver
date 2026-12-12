@@ -31,7 +31,8 @@ export class Summary {
       this.point(el && e.pointerType !== 'touch' ? ctx.model.nodes.get(Number(el.dataset.node)) ?? null : null);
     });
     this.body.addEventListener('pointerleave', () => this.point(null));
-    ctx.build.on(() => {
+    ctx.build.on((e) => {
+      if (e.type === 'loadout') return;
       this.dirty = true;
       if (this.isOpen) this.render();
     });

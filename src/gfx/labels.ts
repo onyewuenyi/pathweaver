@@ -186,6 +186,7 @@ export class LabelLayer {
     this.mesh.visible = false;
 
     build.on((e) => {
+      if (e.type === 'loadout') return;
       // a class can rename nodes
       if (e.type === 'class' || e.type === 'load') this.assign();
       this.dirty = true;

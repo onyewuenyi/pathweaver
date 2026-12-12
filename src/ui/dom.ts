@@ -32,3 +32,37 @@ export function svg(markup: string): SVGElement {
 export const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select, [tabindex]:not([tabindex="-1"])';
+
+/** For a modal: Tab past its last control comes back to its first, and Shift+Tab the other way. */
+export function trapTab(scope: HTMLElement, active: () => boolean) {
+  // on the document, before any field's own handler can stop the key
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Tab' || !active()) return;
+      const all = [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length > 0 && !x.closest('[inert], [hidden]'));
+      if (!all.length) return;
+      const first = all[0];
+      const last = all[all.length - 1];
+      const at = document.activeElement;
+      const outside = !scope.contains(at);
+      if (e.shiftKey && (at === first || at === scope || outside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (at === last || outside)) {
+        e.preventDefault();
+        first.focus();
+      }
+    },
+    true,
+  );
+}
+
+/** Focus an element that is still fading in (hidden elements refuse focus): try for a few frames. */
+export function focusWhenShown(get: () => HTMLElement | null | undefined, tries = 20) {
+  const el = get();
+  if (el) el.focus({ preventScroll: true });
+  if ((!el || document.activeElement !== el) && tries > 0) requestAnimationFrame(() => focusWhenShown(get, tries - 1));
+}

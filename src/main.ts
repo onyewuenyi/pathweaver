@@ -29,7 +29,7 @@ async function boot() {
   const view = await TreeView.create(canvas, model, build);
   // Optional extra drawn with WebGPU: a glow layer over the tree, loaded on its own so browsers
   // without WebGPU never fetch it. (The background behind the tree is deliberately quiet and is
-  // drawn in background.ts; the moving WebGPU mist in gfx/aether.ts is no longer loaded.)
+  // drawn in background.ts.)
   if ('gpu' in navigator) {
     void import('./gfx/aura')
       .then(({ Aura }) => Aura.create(canvas))

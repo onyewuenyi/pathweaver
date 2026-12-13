@@ -13,8 +13,6 @@ const FRAG = /* glsl */ `
 ${COMMON_GLSL}
 uniform vec3 uTintA;
 uniform vec3 uTintB;
-uniform sampler2D uAether;
-uniform float uAetherMix;
 varying vec2 vUv;
 
 float hash(vec2 p) {
@@ -81,12 +79,6 @@ void main() {
   // fine film grain: texture for the dark, and it keeps gradients from banding
   col += (hash(gl_FragCoord.xy) - 0.5) * (2.4 / 255.0);
 
-  // the WebGPU layer, if anything still hands one over
-  if (uAetherMix > 0.0) {
-    vec3 a = texture2D(uAether, vec2(vUv.x, 1.0 - vUv.y)).rgb;
-    col = mix(col, a * a, uAetherMix);
-  }
-
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -95,8 +87,6 @@ export class Background {
   readonly mesh: THREE.Mesh;
   private a = new THREE.Color(0.1, 0.16, 0.4);
   private b = new THREE.Color(0.32, 0.1, 0.3);
-  private aether = { value: null as THREE.Texture | null };
-  private aetherMix = { value: 0 };
 
   constructor() {
     const geo = new THREE.BufferGeometry();
@@ -104,7 +94,7 @@ export class Background {
     const material = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: FRAG,
-      uniforms: { ...shared, uTintA: { value: this.a }, uTintB: { value: this.b }, uAether: this.aether, uAetherMix: this.aetherMix },
+      uniforms: { ...shared, uTintA: { value: this.a }, uTintB: { value: this.b } },
       depthTest: false,
       depthWrite: false,
     });
@@ -116,14 +106,5 @@ export class Background {
   /** Colours are tweened by the caller; these are the live uniform values. */
   get tints() {
     return { a: this.a, b: this.b };
-  }
-
-  /**
-   * Hand over to the WebGPU background: `picture` is its canvas as a texture, `mix` how far (0 to 1)
-   * it has taken over from the mist painted here.
-   */
-  setAether(picture: THREE.Texture | null, mix: number) {
-    this.aether.value = picture;
-    this.aetherMix.value = picture ? mix : 0;
   }
 }

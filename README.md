@@ -245,8 +245,6 @@ src/
             requirements.ts (attributes from gear, and what each item needs)
   gfx/      one file per render layer (labels.ts draws node names), camera.ts,
             stage.ts (renderer and post), aura.ts + aura.wgsl (the WebGPU glow layer),
-            aether.ts + aether/*.wgsl (an earlier moving WebGPU background, no longer
-            loaded),
             treeView.ts (ties layers to the build, input, hover and cascades)
   ui/       HUD, class picker, tooltip, search, summary, minimap, builds.ts (saved builds
             and import), inspector.ts (the pinned detail card), markup.ts (keyword and skill

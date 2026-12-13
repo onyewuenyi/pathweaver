@@ -1144,6 +1144,10 @@ kbd {
   padding: 16px 18px;
   display: none;
   transition: right 0.55s var(--ease);
+  /* never taller than the space under the top bar: on a short screen the list scrolls */
+  max-height: calc(100dvh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .summary-open .help {
@@ -1209,6 +1213,9 @@ kbd {
   gap: 8px;
   justify-items: center;
   pointer-events: none !important;
+  /* a message is about what was just done, so it shows over whatever is open: the class picker,
+     the loadout, the build sheet */
+  z-index: 70;
 }
 
 .toast {
@@ -2517,6 +2524,13 @@ button.cx-crumb:hover {
   .toasts {
     bottom: calc(82px + var(--sheet, 0px));
     transition: bottom 0.3s var(--ease);
+    /* the width of the screen, so a longer message runs to two lines rather than four */
+    width: calc(100vw - 24px);
+  }
+  .toast {
+    max-width: 100%;
+    border-radius: 16px;
+    line-height: 1.35;
   }
 }
 
@@ -5634,11 +5648,8 @@ button.cx-crumb:hover {
   margin: 0 -8px;
 }
 
-/* the drawer's tree inset no longer applies; hide the minimap and stage strip under the window */
-.loadout-open .toasts {
-  z-index: 41;
-}
-
+/* the drawer's tree inset no longer applies; hide the minimap and stage strip under the window
+   (toasts already sit above every window) */
 .loadout-open .stages {
   opacity: 0;
   pointer-events: none;
@@ -6668,4 +6679,91 @@ button.lm-portrait:hover {
 
 .picker:focus {
   outline: none;
+}
+
+/* "Paste a build", on the picker's first screen */
+.picker-paste {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+}
+
+.picker-paste svg {
+  width: 15px;
+  height: 15px;
+  opacity: 0.75;
+}
+
+.picker-note.faint {
+  opacity: 0.7;
+}
+
+.bd-hint {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--faint);
+}
+
+/* on a phone the summary covers the bottom edge, where the stage strip would show through it */
+@media (max-width: 640px) {
+  .summary-open .stages {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* "Paste from game", above the item list */
+.lo-paste {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 9px;
+  align-items: center;
+  text-align: left;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px dashed var(--line-strong);
+  color: var(--text);
+  font-size: 12.5px;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+
+.lo-paste:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: color-mix(in srgb, var(--lm-accent, var(--accent)) 55%, transparent);
+}
+
+.lo-paste svg {
+  grid-row: span 2;
+  width: 17px;
+  height: 17px;
+  opacity: 0.8;
+}
+
+.lo-paste small {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+/* matches from the list that is not showing, under the ones from the list that is */
+.lo-also {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 10px 8px 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lo-also small {
+  letter-spacing: 0;
+  color: var(--faint);
 }

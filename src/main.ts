@@ -115,6 +115,9 @@ async function boot() {
     beforePick = { code: build.encode(), spent };
   };
   pick.onPreview = (name) => view.previewTheme(name);
+  pick.onPaste = () => void hud!.builds.pasteFromClipboard();
+  // a build opened while the picker is up (pasted, or from a link) has made the choice
+  build.on((e) => e.type === 'load' && pick.isOpen && build.cls && pick.close());
   pick.onClose = (changed) => {
     hud!.reveal();
     if (!build.cls) return;

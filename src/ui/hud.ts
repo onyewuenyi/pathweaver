@@ -1,4 +1,5 @@
 import gsap from 'gsap';
+import { looksLikeItem } from '../state/itemtext';
 import { themeFor } from '../theme';
 import type { Ctx } from './context';
 import { h, isMac, svg } from './dom';
@@ -81,6 +82,23 @@ export class Hud {
     this.buildsBtn.dataset.buildsToggle = '';
     this.builds.onToggle = (open) => this.buildsBtn.classList.toggle('on', open);
     this.builds.onCompare = (name, code) => this.compare.open(name, code);
+    // Pasting anywhere on the page does the obvious thing with what was pasted: a build opens,
+    // an item copied in the game is equipped. Text fields keep their paste, and anything else
+    // is left alone without comment.
+    document.addEventListener('paste', (e) => {
+      const text = e.clipboardData?.getData('text') ?? '';
+      if (!text.trim()) return;
+      const field = (e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable]');
+      // The search box is the most visible place to paste, so a build or an item pasted there is
+      // taken as one. Anything else pasted there is a search, and every other field is left alone.
+      const inSearch = !!field && this.search.el.contains(field);
+      if (field && !inSearch) return;
+      const item = looksLikeItem(text);
+      if (inSearch && !item && !this.builds.isBuild(text)) return;
+      if (inSearch) e.preventDefault();
+      if (item) void this.loadout.pasteItem(text);
+      else void this.builds.importText(text, true);
+    });
     const actions = h(
       'div',
       { class: 'actions glass' },
@@ -121,6 +139,7 @@ export class Hud {
             [['H'], 'Return to your start'],
             [['S'], 'Build summary'],
             [['B'], 'Saved builds  ·  ⇄ compares one with the tree on screen'],
+            [[mod, 'V'], 'Paste a build to open it, or an item copied in the game to equip it'],
             [['C'], 'Change class'],
             [['L'], 'Loadout: equipment, skills, notes  ·  ←→↑↓ move between slots, Esc steps back'],
             [['[', ']'], 'Previous or next stage  ·  rest on a stage to see what it adds'],

@@ -18,6 +18,7 @@ export const ICONS = {
   back: s('<path d="m15 18-6-6 6-6"/>'),
   next: s('<path d="m9 18 6-6-6-6"/>'),
   close: s('<path d="M6 6l12 12M18 6 6 18"/>'),
+  paste: s('<rect x="5" y="4.500" width="14" height="16.500" rx="2"/><path d="M9 4.500V3.800a1.300 1.300 0 0 1 1.300-1.300h3.400A1.300 1.300 0 0 1 15 3.800v.700"/><path d="M9 11h6M9 15h4"/>'),
   bookmark: s('<path d="M7 3.500h10a1 1 0 0 1 1 1V21l-6-4.200L6 21V4.500a1 1 0 0 1 1-1z"/>'),
   swap: s('<path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/>'),
   gem: s('<path d="M6 3h12l3 6-9 12L3 9z"/><path d="M3 9h18M9 3l3 18M15 3l-3 18"/>'),

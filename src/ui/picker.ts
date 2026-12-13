@@ -18,6 +18,8 @@ export class ClassPicker {
   onPreview: (className: string | null) => void = () => {};
   onClose: (changed: boolean) => void = () => {};
   onOpen: () => void = () => {};
+  /** "Paste a build" was pressed. */
+  onPaste: () => void = () => {};
   private changed = false;
   /** The cards on screen and the depth each was given, so a choice can play out across all of them. */
   private cards: { el: HTMLElement; fx: Depth }[] = [];
@@ -128,7 +130,11 @@ export class ClassPicker {
       h(
         'div',
         { class: 'picker-foot' },
-        build.cls ? h('button', { class: 'link-btn', onclick: () => this.close() }, 'Keep current build') : 'Fan-made planner · not affiliated with Grinding Gear Games',
+        build.cls ? h('button', { class: 'link-btn', onclick: () => this.close() }, 'Keep current build') : null,
+        // someone arriving with a build made elsewhere should not have to rebuild it by hand
+        h('button', { class: 'link-btn picker-paste', title: 'A Pathweaver or poe2db link, or a Path of Building code. Pasting anywhere on the page does the same.', onclick: () => this.onPaste() }, svg(ICONS.paste), 'Paste a build'),
+        build.cls ? null : h('p', { class: 'picker-note' }, 'Already planned one? Paste a Pathweaver or poe2db link, or a Path of Building code.'),
+        build.cls ? null : h('p', { class: 'picker-note faint' }, 'Fan-made planner · not affiliated with Grinding Gear Games'),
         // say what a switch costs before it is made, not only after
         spent > 0 ? h('p', { class: 'picker-note' }, `Another class starts a fresh tree. Your ${spent} allocated point${spent === 1 ? '' : 's'} can be restored straight afterwards.`) : null,
       ),

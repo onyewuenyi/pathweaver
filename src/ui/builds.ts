@@ -1,6 +1,8 @@
 import gsap from 'gsap';
 import { Build } from '../state/build';
+import { Catalog } from '../data/catalog';
 import { importCode } from '../state/codes';
+import { fromPob, isPobSiteLink, looksLikePob } from '../state/pob';
 import type { Ctx } from './context';
 import { h, svg } from './dom';
 import { ICONS } from './icons';
@@ -40,7 +42,7 @@ export class Builds {
   private input = h('input', { class: 'bd-name', type: 'text', maxlength: '40', spellcheck: 'false', 'aria-label': 'Name for this build' });
   private saveBtn = h('button', { class: 'bd-save', onclick: () => this.save() }, 'Save');
   private rows = h('div', { class: 'bd-list' });
-  private importIn = h('input', { class: 'bd-import-in', type: 'text', spellcheck: 'false', placeholder: 'Paste a Pathweaver or poe2db link', 'aria-label': 'Link to import' });
+  private importIn = h('input', { class: 'bd-import-in', type: 'text', spellcheck: 'false', placeholder: 'Paste a link or code', 'aria-label': 'Link or code to import' });
 
   constructor(private ctx: Ctx) {
     this.el = h(
@@ -49,7 +51,13 @@ export class Builds {
       h('h3', null, 'Saved builds'),
       h('div', { class: 'bd-new' }, this.input, this.saveBtn),
       this.rows,
-      h('div', { class: 'bd-import' }, h('h4', null, 'Import'), h('div', { class: 'bd-new' }, this.importIn, h('button', { class: 'bd-open', onclick: () => this.importLink() }, 'Open'))),
+      h(
+        'div',
+        { class: 'bd-import' },
+        h('h4', null, 'Import'),
+        h('div', { class: 'bd-new' }, this.importIn, h('button', { class: 'bd-open', onclick: () => this.importLink() }, 'Open')),
+        h('p', { class: 'bd-hint' }, 'A Pathweaver or poe2db link, or a Path of Building code. Pasting one anywhere on the page opens it too.'),
+      ),
     );
     this.importIn.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -57,6 +65,7 @@ export class Builds {
       if (e.key === 'Escape') this.toggle(false);
     });
     this.importIn.addEventListener('paste', () => setTimeout(() => this.importLink(true), 0));
+
     ctx.root.append(this.el);
     try {
       const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]');
@@ -181,22 +190,71 @@ export class Builds {
     });
   }
 
-  /** Open a pasted link: a Pathweaver build, or a poe2db tree (which keeps the current loadout). */
+  /** Whether text is something `importText` would open (or explain), not a search or a sentence. */
+  isBuild(text: string): boolean {
+    return looksLikePob(text) || isPobSiteLink(text) || !!importCode(this.ctx.model, text, this.ctx.build.loadout);
+  }
+
+  /** Open what is in the import box. */
   private importLink(quiet = false) {
+    void this.importText(this.importIn.value, quiet).then((ok) => ok && (this.importIn.value = ''));
+  }
+
+  /**
+   * Open a pasted build: a Pathweaver link, a poe2db tree (which keeps the current loadout), or
+   * a Path of Building code (tree, skills, gear and notes). `quiet` says nothing when the text
+   * is not a build at all, for pastes that may be anything.
+   */
+  async importText(text: string, quiet = false): Promise<boolean> {
     const { build, model, view } = this.ctx;
-    const text = this.importIn.value;
+    const undo = { label: 'Undo', run: () => build.undo() };
     const got = importCode(model, text, build.loadout);
-    if (!got) {
-      if (!quiet && text.trim()) this.ctx.toast('That link has no build Pathweaver can read');
-      return;
+    if (got) {
+      if (!build.load(got.code)) return this.ctx.toast('That build could not be read'), false;
+      this.toggle(false);
+      view.focusClass(1.3);
+      const used = build.pointsUsed();
+      this.ctx.toast(`Opened a ${got.source === 'poe2db' ? `poe2db tree · ${used.main + used.asc} points` : 'shared build'}`, undo);
+      return true;
     }
-    if (!build.load(got.code)) return this.ctx.toast('That build could not be read');
-    this.importIn.value = '';
+    if (isPobSiteLink(text)) return this.ctx.toast('That link leads to a Path of Building build. Paste the build’s code instead: the site has a Copy button'), false;
+    if (!looksLikePob(text)) {
+      if (!quiet && text.trim()) this.ctx.toast('No build in that. It reads a Pathweaver or poe2db link, or a Path of Building code');
+      return false;
+    }
+    const pob = fromPob(model, await Catalog.load(), text);
+    if (pob === 'not-pob') {
+      if (!quiet) this.ctx.toast('That code could not be read as a Path of Building build');
+      return false;
+    }
+    if (pob === 'poe1') return this.ctx.toast('That is a Path of Exile 1 build: this planner is for Path of Exile 2'), false;
+    if (pob === 'class') return this.ctx.toast('That build is for a class this tree does not have'), false;
+    if (!build.load(pob.code)) return this.ctx.toast('That build could not be read'), false;
     this.toggle(false);
     view.focusClass(1.3);
-    const used = build.pointsUsed();
-    const what = got.source === 'poe2db' ? `poe2db tree · ${used.main + used.asc} points` : 'shared build';
-    this.ctx.toast(`Opened a ${what}`, { label: 'Undo', run: () => build.undo() });
+    const n = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
+    const parts = [n(pob.points, 'point'), pob.skills ? n(pob.skills, 'skill') : '', pob.items ? n(pob.items, 'item') : '', pob.stages ? n(pob.stages, 'stage') : ''].filter(Boolean);
+    this.ctx.toast(`Opened a Path of Building build · ${parts.join(', ')}`, undo);
+    // say what did not come across, by name while the list is short enough to read
+    const some = (list: string[]) => (list.length <= 3 ? list.join(', ') : `${list.slice(0, 2).join(', ')} and ${list.length - 2} more`);
+    const gaps = [pob.missed.length ? `left out ${some(pob.missed)}` : '', pob.asBase.length ? `kept ${some(pob.asBase)} as ${pob.asBase.length === 1 ? 'its' : 'their'} base type` : ''].filter(Boolean);
+    if (gaps.length) setTimeout(() => this.ctx.toast(`Not in this planner’s data: ${gaps.join('; ')}`, { label: 'OK', hold: 9, run: () => {} }), 600);
+    return true;
+  }
+
+  /**
+   * Open the build on the clipboard (a button's job where there is no keyboard to paste with).
+   * A browser may refuse to hand the clipboard over; pasting on the page still works then.
+   */
+  async pasteFromClipboard() {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      return this.ctx.toast('The browser kept the clipboard to itself: paste on this page instead (Ctrl or ⌘ + V)');
+    }
+    if (!text.trim()) return this.ctx.toast('The clipboard is empty: copy a build’s link or code first');
+    await this.importText(text);
   }
 
   private load(b: Saved) {

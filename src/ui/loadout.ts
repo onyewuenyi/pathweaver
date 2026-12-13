@@ -1,5 +1,6 @@
 import gsap from 'gsap';
 import { artUrl, Catalog, GEM_COLOUR, gemName, itemName, type BaseItem, type Gem, type UniqueItem } from '../data/catalog';
+import { gemByName, ItemIndex, looksLikeItem, parseGameGem, parseItemText, type GemText } from '../state/itemtext';
 import { requirementCheck } from '../state/requirements';
 import { gemGrade, MAX_GEM_LEVEL, MAX_LEVEL, MAX_QUALITY, MAX_SKILLS, MAX_SUPPORTS, SLOTS, type GearItem, type SkillGroup, type SlotId } from '../state/loadout';
 import { themeFor } from '../theme';
@@ -427,6 +428,128 @@ export class LoadoutPanel {
     else this.render(true);
   }
 
+  /**
+   * Equip an item from its text: copied in the game (Ctrl+C over it) or in Path of Building.
+   * It goes into `into` (or the slot whose list is open) when it fits there, else the first free
+   * slot of its kind. True when the text was an item, whether or not it found a place.
+   */
+  async pasteItem(text: string, into?: SlotId | number): Promise<boolean> {
+    const gem = parseGameGem(text);
+    const parsed = gem ? null : parseItemText(text);
+    if (!gem && !parsed) return false;
+    const { build, model } = this.ctx;
+    const say = (m: string) => (this.ctx.toast(m), true);
+    if (!build.cls) return say('Choose a class first: equipment belongs to a character');
+    const cat = this.catalog ?? (await Catalog.load());
+    if (!cat) return say('The item list has not loaded yet: try again in a moment');
+    this.catalog = cat;
+    if (gem) return this.pasteGem(gem, cat);
+    if (!parsed) return false;
+    const found = new ItemIndex(cat).find(parsed);
+    if (!found) return say(`“${parsed.name}” is not an item this planner knows`);
+    const l = build.loadout;
+    // A slot whose list is open is being filled on purpose: the item goes there. A slot that is
+    // merely selected only breaks a tie, so two rings pasted in a row fill both ring slots.
+    const want = into ?? (this.isOpen && this.picking?.kind === 'item' ? this.picking.slot : undefined);
+    const near = this.isOpen ? (this.selected?.kind === 'slot' ? this.selected.slot : this.selected?.kind === 'jewel' ? this.selected.id : undefined) : undefined;
+    let at: SlotId | number | undefined;
+    if (found.family === 'jewel') {
+      const sockets = [...build.allocated].filter((id) => model.nodes.get(id)?.kind === 'jewel');
+      at = typeof want === 'number' && sockets.includes(want) ? want : (sockets.find((id) => !l.jewels[id]) ?? (typeof near === 'number' && sockets.includes(near) ? near : sockets[0]));
+      if (at === undefined) return say('A jewel needs a socket: take a jewel socket on the tree first');
+    } else {
+      const fits = SLOTS.filter((s) => (s.families as readonly string[]).includes(found.family));
+      // the two flask slots are told apart by what the flask holds
+      const kind = found.cls === 'LifeFlask' ? 'flask1' : found.cls === 'ManaFlask' ? 'flask2' : '';
+      const pool = kind ? fits.filter((s) => s.id === kind) : fits;
+      at = typeof want === 'string' && pool.some((s) => s.id === want) ? want : (pool.find((s) => !l.gear[s.id]) ?? pool.find((s) => s.id === near) ?? pool[0])?.id;
+      if (at === undefined) return say(`${found.label} has no slot in the loadout`);
+    }
+    const slot = at;
+    this.edit((x) => {
+      if (typeof slot === 'number') x.jewels[slot] = found.gear;
+      else x.gear[slot] = found.gear;
+    });
+    // show it where it landed
+    this.tab = 'gear';
+    this.picking = null;
+    this.selected = typeof slot === 'number' ? { kind: 'jewel', id: slot } : { kind: 'slot', slot };
+    if (slot === 'weaponB' || slot === 'offhandB') this.weaponSet = 'II';
+    else if (slot === 'weapon' || slot === 'offhand') this.weaponSet = 'I';
+    if (!this.isOpen) this.toggle(true);
+    else this.render(true);
+    const where = typeof slot === 'number' ? 'jewel socket' : SLOTS.find((s) => s.id === slot)!.label.toLowerCase();
+    const lines = found.gear.mods.length;
+    this.ctx.toast(`Equipped ${parsed.name} · ${where}${lines ? `, ${lines} modifier${lines === 1 ? '' : 's'}` : ''}`, { label: 'Undo', run: () => build.undo() });
+    if (found.asBase) setTimeout(() => this.ctx.toast(`${parsed.name} is not in this planner’s data: kept as ${found.label} with its modifiers`), 600);
+    return true;
+  }
+
+  /** A gem copied in the game: a skill joins the board; a support links to the skill that is open, or the last one. */
+  private pasteGem(text: GemText, cat: Catalog): boolean {
+    const { build } = this.ctx;
+    const say = (m: string) => (this.ctx.toast(m), true);
+    const undo = { label: 'Undo', run: () => build.undo() };
+    const g = gemByName(cat, text.name);
+    if (!g) return say(`“${text.name}” is not a gem this planner knows`);
+    const l = build.loadout;
+    const show = (group: number) => {
+      this.tab = 'skills';
+      this.picking = null;
+      this.selected = { kind: 'skill', group };
+      if (!this.isOpen) this.toggle(true);
+      else this.render(true);
+    };
+    if (g.t === 's') {
+      const open = this.isOpen && (this.selected?.kind === 'skill' || this.selected?.kind === 'support') ? this.selected.group : this.isOpen && this.picking?.kind === 'support' ? this.picking.group : -1;
+      const at = l.skills[open] ? open : l.skills.length - 1;
+      const group = l.skills[at];
+      if (!group) return say(`${g.n} is a support: add the skill it links to first`);
+      const skill = gemName(group.gem, cat.gems.get(group.gem));
+      if (group.supports.includes(g.id)) return say(`${g.n} is already linked to ${skill}`);
+      if (group.supports.length >= MAX_SUPPORTS) return say(`${skill} already has ${MAX_SUPPORTS} supports`);
+      this.edit((x) => x.skills[at].supports.push(g.id));
+      show(at);
+      this.ctx.toast(`Linked ${g.n} to ${skill}`, undo);
+      return true;
+    }
+    // with the list open to change a skill, the pasted gem takes its place and keeps its supports
+    const swap = this.isOpen && this.picking?.kind === 'gem' && l.skills[this.picking.group] ? this.picking.group : -1;
+    if (swap >= 0) {
+      const was = gemName(l.skills[swap].gem, cat.gems.get(l.skills[swap].gem));
+      this.edit((x) => {
+        x.skills[swap].gem = g.id;
+        if (text.level && text.level <= MAX_GEM_LEVEL) x.skills[swap].lv = text.level;
+        if (text.quality && text.quality <= MAX_QUALITY) x.skills[swap].q = text.quality;
+      });
+      show(swap);
+      this.ctx.toast(`${was} changed to ${g.n}`, undo);
+      return true;
+    }
+    if (l.skills.length >= MAX_SKILLS) return say(`The board is full: ${MAX_SKILLS} skills`);
+    const at = l.skills.length;
+    this.edit((x) => {
+      const group: SkillGroup = { gem: g.id, supports: [] };
+      if (text.level && text.level <= MAX_GEM_LEVEL) group.lv = text.level;
+      if (text.quality && text.quality <= MAX_QUALITY) group.q = text.quality;
+      x.skills.push(group);
+    });
+    show(at);
+    this.ctx.toast(`Added ${g.n}${text.level ? ` · level ${text.level}` : ''}`, undo);
+    return true;
+  }
+
+  /** The clipboard's item into a slot, for the "Paste from game" button. */
+  private async pasteFromGame(into: SlotId | number) {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      return this.ctx.toast('The browser kept the clipboard to itself: paste into the search box instead (Ctrl or ⌘ + V)');
+    }
+    if (!(await this.pasteItem(text, into))) this.ctx.toast('No item on the clipboard: in the game, rest the pointer on an item and press Ctrl + C');
+  }
+
   /** Escape steps back one level: picker, then selection, then the window itself. */
   escape() {
     if (this.picking) this.closePicker();
@@ -808,7 +931,7 @@ export class LoadoutPanel {
               ),
             ),
           )
-        : h('p', { class: 'lm-hint' }, filled ? 'Everything equipped can be worn at this level.' : 'Choose a slot to equip a unique or a base type. Uniques bring their modifiers; for a base, write in the ones you rolled.'),
+        : h('p', { class: 'lm-hint' }, filled ? 'Everything equipped can be worn at this level.' : 'Choose a slot to equip a unique or a base type, or copy an item in the game (Ctrl + C over it) and paste it here: it lands in its slot with its modifiers.'),
       this.treePicks(),
     );
   }
@@ -916,7 +1039,7 @@ export class LoadoutPanel {
             ),
           )
         : null,
-      h('p', { class: 'lm-hint' }, l.skills.length ? 'Choose a gem to read it, set its level and quality, or change its supports.' : 'Add a skill gem to begin. Supports suggested for each skill are listed first.'),
+      h('p', { class: 'lm-hint' }, l.skills.length ? 'Choose a gem to read it, set its level and quality, or change its supports.' : 'Add a skill gem to begin, or copy a gem in the game (Ctrl + C over it) and paste it here. Supports suggested for each skill are listed first.'),
     );
   }
 
@@ -991,6 +1114,12 @@ export class LoadoutPanel {
       'aria-label': `${slotLabel} modifiers`,
     });
     mods.value = it.mods.join('\n');
+    mods.addEventListener('paste', (e) => {
+      const text = e.clipboardData?.getData('text') ?? '';
+      if (!looksLikeItem(text)) return;
+      e.preventDefault();
+      void this.pasteItem(text, target);
+    });
     mods.addEventListener('input', () => {
       mods.rows = Math.max(2, Math.min(8, mods.value.split('\n').length));
       this.edit((x) => {
@@ -1202,6 +1331,13 @@ export class LoadoutPanel {
             ? 'Jewel socket'
             : `${SLOTS.find((s) => s.id === p.slot)!.label}`;
     const input = h('input', { class: 'lo-search', type: 'search', placeholder: p.kind === 'item' ? 'Search names, bases, modifiers' : 'Search names, tags, text', value: this.query, 'aria-label': 'Search' });
+    // an item or a gem copied in the game, pasted where the search is, is the thing itself
+    input.addEventListener('paste', (e) => {
+      const text = e.clipboardData?.getData('text') ?? '';
+      if (!looksLikeItem(text)) return;
+      e.preventDefault();
+      void this.pasteItem(text, p.kind === 'item' ? p.slot : undefined);
+    });
     const list = h('div', { class: 'lo-list', role: 'listbox' });
     const chips = h('div', { class: 'lo-chips' });
     const fill = () => {
@@ -1269,6 +1405,15 @@ export class LoadoutPanel {
       h('div', { class: 'lo-picker-head' }, h('button', { class: 'cx-btn', 'aria-label': 'Back', title: 'Back  Esc', onclick: () => this.closePicker() }, svg(ICONS.back)), h('b', null, title)),
       input,
       chips.childElementCount ? chips : null,
+      p.kind === 'item'
+        ? h(
+            'button',
+            { class: 'lo-paste', title: 'In the game, rest the pointer on an item and press Ctrl + C. Then press this, or paste into the search box.', onclick: () => void this.pasteFromGame(p.slot) },
+            svg(ICONS.paste),
+            h('span', null, 'Paste from game'),
+            h('small', null, 'Ctrl + C over an item copies it, modifiers and all'),
+          )
+        : null,
       list,
     );
   }
@@ -1307,12 +1452,16 @@ export class LoadoutPanel {
 
     const target = p.slot;
     const fams = new Set<string>(typeof target === 'number' ? ['jewel'] : SLOTS.find((s) => s.id === target)!.families);
-    const pool: (BaseItem | UniqueItem)[] = p.tab === 'unique' ? cat.uniqueList : cat.baseList;
-    const ranked = pool
-      .filter((it) => fams.has(it.f))
-      .map((it) => ({ it, s: score(q, it.n, `${it.c} ${'b' in it ? it.b ?? '' : ''} ${'m' in it ? (it.m ?? []).join(' ') : ''}`) }))
-      .filter((x) => x.s >= 0)
-      .sort((a, b) => a.s - b.s || (p.tab === 'base' ? ((b.it as BaseItem).lv ?? 0) - ((a.it as BaseItem).lv ?? 0) : a.it.n.localeCompare(b.it.n)));
+    const rank = (kind: 'unique' | 'base') =>
+      (kind === 'unique' ? (cat.uniqueList as (BaseItem | UniqueItem)[]) : cat.baseList)
+        .filter((it) => fams.has(it.f))
+        .map((it) => ({ it, s: score(q, it.n, `${it.c} ${'b' in it ? it.b ?? '' : ''} ${'m' in it ? (it.m ?? []).join(' ') : ''}`) }))
+        .filter((x) => x.s >= 0)
+        .sort((a, b) => a.s - b.s || (kind === 'base' ? ((b.it as BaseItem).lv ?? 0) - ((a.it as BaseItem).lv ?? 0) : a.it.n.localeCompare(b.it.n)));
+    const ranked = rank(p.tab);
+    // a search looks in the other list as well: "sapphire ring" typed under Uniques finds the base type
+    const other = p.tab === 'unique' ? 'base' : 'unique';
+    const elsewhere = q ? rank(other) : [];
     // what the character could wear today: level and attributes from class, tree and gear
     const have = requirementCheck(this.ctx.build, cat).have;
     const needs = (it: BaseItem | UniqueItem) => {
@@ -1324,17 +1473,17 @@ export class LoadoutPanel {
       });
       return out;
     };
-    for (const { it } of ranked.slice(0, LIST_MAX)) {
-      const b = p.tab === 'base' ? (it as BaseItem) : null;
+    const rowOf = (it: BaseItem | UniqueItem, kind: 'unique' | 'base') => {
+      const b = kind === 'base' ? (it as BaseItem) : null;
       const short = needs(it);
       const row = h(
           'button',
           {
-            class: `lo-pick${p.tab === 'unique' ? ' unique' : ''}`,
+            class: `lo-pick${kind === 'unique' ? ' unique' : ''}`,
             role: 'option',
             onclick: () => {
               const keep = typeof target === 'number' ? l.jewels[target] : l.gear[target];
-              const item: GearItem = { kind: p.tab, id: it.id, mods: keep && keep.kind === p.tab ? keep.mods : [] };
+              const item: GearItem = { kind, id: it.id, mods: keep && keep.kind === kind ? keep.mods : [] };
               this.edit((x) => {
                 if (typeof target === 'number') x.jewels[target] = item;
                 else x.gear[target] = item;
@@ -1352,12 +1501,19 @@ export class LoadoutPanel {
           ),
         );
       // resting on a row shows the whole item, as on the doll
-      itemTip(row, { kind: p.tab, id: it.id, mods: [] }, cat, typeof target === 'number' ? 'Jewel' : SLOTS.find((x) => x.id === target)!.label, short.length ? short : undefined);
-      rows.push(row);
-    }
+      itemTip(row, { kind, id: it.id, mods: [] }, cat, typeof target === 'number' ? 'Jewel' : SLOTS.find((x) => x.id === target)!.label, short.length ? short : undefined);
+      return row;
+    };
+    for (const { it } of ranked.slice(0, LIST_MAX)) rows.push(rowOf(it, p.tab));
     const m = more(ranked.length);
     if (m) rows.push(m);
-    if (!ranked.length) rows.push(h('div', { class: 'lm-empty' }, q ? `Nothing matches “${q}”` : 'Nothing fits this slot'));
+    if (elsewhere.length) {
+      rows.push(h('div', { class: 'lo-also' }, other === 'base' ? 'Base types' : 'Uniques', h('small', null, String(elsewhere.length))));
+      const few = ranked.length ? 8 : LIST_MAX;
+      for (const { it } of elsewhere.slice(0, few)) rows.push(rowOf(it, other));
+      if (elsewhere.length > few) rows.push(h('div', { class: 'lo-more' }, `${elsewhere.length - few} more under ${other === 'base' ? 'Base types' : 'Uniques'}`));
+    }
+    if (!ranked.length && !elsewhere.length) rows.push(h('div', { class: 'lm-empty' }, q ? `Nothing matches “${q}”` : 'Nothing fits this slot'));
     return rows;
   }
 

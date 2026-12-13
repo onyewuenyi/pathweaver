@@ -124,7 +124,8 @@ paths, so `dist/` can be hosted from any sub-path.
   values you rolled, and buttons to change or unequip it, or to copy a link to the build that
   opens on that item (the link carries `&i=<slot>`). An empty slot opens the list straight
   away: uniques (searchable by modifier) or base types, each marked with what it needs if the
-  character can't wear it yet. Beside the doll, Strength, Dexterity and
+  character can't wear it yet. A search looks in both lists, so a base type typed while
+  Uniques is showing is still found, under its own heading. Beside the doll, Strength, Dexterity and
   Intelligence add up class, tree and gear (attribute lines on gear are read, the low end of a
   range), with every item that needs more listed, and the keystones and ascendancy notables taken,
   each a way back to its node on the tree. Under it, each jewel socket taken on the tree
@@ -158,8 +159,25 @@ paths, so `dist/` can be hosted from any sub-path.
   carries a loadout opens on this sheet.
 - **Refund all.** Beside the points counter, one click takes back every passive and ascendancy
   point and leaves the loadout alone; Undo puts them back.
-- **Import.** Saved builds (`B`) opens a Pathweaver link, or a poe2db passive-tree link (the
-  tree is read; the loadout you have stays).
+- **Import.** A build made elsewhere opens by pasting it: anywhere on the page (the search
+  box included: a build pasted there is opened, not searched for), into the box in Saved
+  builds (`B`), or with *Paste a build* on the class screen. It reads a Pathweaver
+  link, a poe2db passive-tree link (the tree is read; the loadout you have stays), and a
+  **Path of Building** code (the PoE2 fork's Export): class and ascendancy, level, the active
+  tree with the attribute chosen on each attribute node, the skill gems with their supports,
+  levels and quality, the equipped items with the values they rolled, the jewels in their
+  sockets, and the notes. When the file holds several trees they become stages. A gem or item
+  this planner's data does not have is named in a message rather than dropped silently; a
+  unique it does not know is kept as its base type with its modifiers. A link to pobb.in or
+  another host is not the build itself: the message says to paste the code.
+- **Paste from the game.** In the game, Ctrl + C over an item copies it as text. Pasted here
+  (anywhere on the page, into an item list's search box or with its *Paste from game* button)
+  it is equipped in its slot with the modifiers it rolled: a rare as its base type, a unique
+  with its rolls, flasks by what they hold, a second ring in the other ring slot, a jewel in a
+  free socket. The detailed copy (with Alt) is read too. A gem copied the same way joins the
+  skill board with its level and quality, and a support links to the skill that is open;
+  pasted into the list opened to change a skill, it takes that skill's place and keeps its
+  supports.
 - **Summary.** `S` opens totals for attributes, combined stats by category, and the notables
   and keystones taken. Pressing a total lights up the nodes it comes from. The Notables tab also
   lists the notables and keystones that are cheapest to reach next. The `+` on an attribute
